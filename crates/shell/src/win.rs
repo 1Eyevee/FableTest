@@ -2,6 +2,7 @@
 //! reads the list afterwards, so nothing is called back in the middle of something else.
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -18,7 +19,15 @@ pub enum Ev {
     Leave(isize),
     /// A mouse button went down; `true` for the right one.
     Down(isize, bool, i32, i32),
+    /// The left button went down a second time in the same place.
+    Dbl(isize, i32, i32),
+    /// A character of text typed into a window that takes the keyboard.
+    Char(isize, u16),
     Key(isize, u16),
+    /// The Windows key was tapped by itself: search opens instead of the Windows Start menu.
+    WinKey,
+    /// The launcher was asked for, from the dock or from `glass --launcher`.
+    Launcher,
     /// One of our windows lost the keyboard.
     Inactive(isize),
     Timer,
@@ -38,8 +47,12 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static IDS: Cell<[u32; 5]> = const { Cell::new([0; 5]) };
 }
+
+/// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
+static HOOKED: AtomicIsize = AtomicIsize::new(0);
+static HOOK_MSG: AtomicU32 = AtomicU32::new(0);
 
 fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
@@ -77,7 +90,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher] = IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -96,9 +109,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             TRACKED.set(0);
             push(Ev::Leave(me));
         }
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => push(Ev::Down(me, false, x, y)),
+        WM_LBUTTONDOWN => push(Ev::Down(me, false, x, y)),
+        WM_LBUTTONDBLCLK => push(Ev::Dbl(me, x, y)),
         WM_RBUTTONDOWN => push(Ev::Down(me, true, x, y)),
         WM_KEYDOWN => push(Ev::Key(me, w.0 as u16)),
+        WM_CHAR => push(Ev::Char(me, w.0 as u16)),
         WM_ACTIVATE if w.0 & 0xffff == WA_INACTIVE as usize => push(Ev::Inactive(me)),
         // The bar and the dock never take the keyboard from the app in front.
         WM_MOUSEACTIVATE
@@ -118,6 +133,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == shell && shell != 0 => push(Ev::Shell),
         _ if m == explorer && explorer != 0 => push(Ev::Explorer),
         _ if m == quit && quit != 0 => push(Ev::Quit),
+        _ if m == winkey && winkey != 0 => push(Ev::WinKey),
+        _ if m == launcher && launcher != 0 => push(Ev::Launcher),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)
@@ -130,6 +147,12 @@ const HOTKEY: i32 = 1;
 fn quit_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopQuit")) }
 }
+fn winkey_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopWinKey")) }
+}
+fn launcher_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenLauncher")) }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -138,6 +161,8 @@ pub fn register() -> Result<()> {
             RegisterWindowMessageW(w!("SHELLHOOK")),
             RegisterWindowMessageW(w!("TaskbarCreated")),
             quit_message(),
+            winkey_message(),
+            launcher_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -226,6 +251,61 @@ pub fn glass(x: i32, y: i32, w: i32, h: i32, keys: bool) -> Result<isize> {
         Ok(id(hw))
     }
 }
+/// A window for the desktop sheet: it covers the screen from below every other window and is
+/// never activated. Like the glass it has no picture of its own: the compositor draws into it.
+pub fn sheet(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        let hw = CreateWindowExW(
+            ex,
+            CLASS,
+            w!(""),
+            WS_POPUP,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            Some(hi.into()),
+            None,
+        )?;
+        let on = BOOL(1);
+        // "Show desktop" and Win+Tab leave it alone, as they do the glass.
+        let _ = DwmSetWindowAttribute(hw, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        let _ = SetPropW(hw, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        Ok(id(hw))
+    }
+}
+/// Send a window to the very bottom of the z-order.
+pub fn bottom(h: isize) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd(h),
+            Some(HWND_BOTTOM),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
+/// Move a window without touching the top-most band, and without giving it the keyboard.
+pub fn place_sheet(h: isize, x: i32, y: i32, w: i32, hh: i32) {
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd(h),
+            Some(HWND_NOTOPMOST),
+            x,
+            y,
+            w,
+            hh,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+        );
+    }
+}
 pub fn place(h: isize, x: i32, y: i32, w: i32, hh: i32) {
     unsafe {
         let _ = SetWindowPos(
@@ -268,9 +348,87 @@ pub fn screen() -> (i32, i32, f32) {
 }
 /// Ask the copy that is running to leave. Returns whether there was one.
 pub fn ask_to_quit() -> bool {
+    notify(quit_message())
+}
+/// Ask the running copy to open search. The Windows key does the same.
+pub fn ask_search() -> bool {
+    notify(winkey_message())
+}
+/// Ask the running copy to open the launcher.
+pub fn ask_launcher() -> bool {
+    notify(launcher_message())
+}
+fn notify(msg: u32) -> bool {
     unsafe {
         FindWindowW(HOST, None)
-            .and_then(|h| PostMessageW(Some(h), quit_message(), WPARAM(0), LPARAM(0)))
+            .and_then(|h| PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)))
             .is_ok()
     }
+}
+
+/// A thread of its own that watches the keyboard: the Windows key tapped by itself opens search
+/// instead of the Windows Start menu. Every other key, and the Windows key held with another one
+/// (Win+E, Win+L, and the rest), passes through untouched. `host` hears about the tap.
+pub fn hook(host: isize) -> Result<()> {
+    HOOKED.store(host, Ordering::SeqCst);
+    HOOK_MSG.store(winkey_message(), Ordering::SeqCst);
+    std::thread::Builder::new()
+        .name("keys".into())
+        .spawn(keys)
+        .map_err(|_| Error::from_thread())?;
+    Ok(())
+}
+
+// The left and right Windows keys, and the keys that make a Windows shortcut of one.
+const VK_LWIN: u32 = 0x5B;
+const VK_RWIN: u32 = 0x5C;
+const VK_CONTROL: i32 = 0x11;
+const VK_SHIFT: i32 = 0x10;
+const VK_MENU: i32 = 0x12;
+
+fn keys() {
+    let Ok(hi) = unsafe { GetModuleHandleW(None) } else {
+        return;
+    };
+    // A low-level hook only works on a thread that reads messages.
+    if unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), hi, 0) }.is_err() {
+        return;
+    }
+    let mut msg = MSG::default();
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {}
+}
+
+/// Whether the Windows key is down and we swallowed its press.
+static HELD: Cell<bool> = const { Cell::new(false) };
+
+unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if n < 0 {
+        return unsafe { CallNextHookEx(None, n, w, l) };
+    }
+    let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
+    if k.vkCode == VK_LWIN || k.vkCode == VK_RWIN {
+        // Held with Ctrl, Alt or Shift it stays a Windows shortcut.
+        let other = unsafe {
+            GetAsyncKeyState(VK_CONTROL) < 0
+                || GetAsyncKeyState(VK_SHIFT) < 0
+                || GetAsyncKeyState(VK_MENU) < 0
+        };
+        if w.0 == WM_KEYDOWN.0 as usize && !other {
+            HELD.set(true);
+            unsafe {
+                let _ = PostMessageW(
+                    Some(hwnd(HOOKED.load(Ordering::SeqCst))),
+                    HOOK_MSG.load(Ordering::SeqCst),
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            // The Start menu must not open.
+            return LRESULT(1);
+        }
+        if w.0 == WM_KEYUP.0 as usize && HELD.replace(false) {
+            return LRESULT(1);
+        }
+    }
+    unsafe { CallNextHookEx(None, n, w, l) }
 }

@@ -9,6 +9,8 @@ pub struct Config {
     pub dock: Dock,
     /// `false` paints plain tinted panels; for PCs without a graphics card.
     pub live_glass: bool,
+    /// The desktop wallpaper: a painted name (`aurora`, `dusk`, `paper`) or the path of a picture.
+    pub wallpaper: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +29,7 @@ impl Default for Config {
             name: crate::APP.into(),
             dock: Dock::default(),
             live_glass: true,
+            wallpaper: "aurora".into(),
         }
     }
 }

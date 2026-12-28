@@ -2,8 +2,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
 mod apps;
+mod desktop;
 mod gfx;
 mod glass;
+mod search;
 mod taskbar;
 mod win;
 
@@ -23,9 +25,11 @@ const HELP: &str = "glass [option]
   --try       start beside the Windows taskbar: nothing is hidden
   --quit      end the running copy and bring Windows back
   --restore   bring the Windows taskbar back, whatever happened
+  --search    open the search field of the running copy
+  --launcher  open the launcher of the running copy
   --version
 
-Ctrl+Alt+Shift+W brings Windows back at any time.";
+The Windows key opens search. Ctrl+Alt+Shift+W brings Windows back at any time.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -44,6 +48,12 @@ fn main() {
         "--guard" => watch(number(1), number(2)),
         "--quit" => {
             win::ask_to_quit();
+        }
+        "--search" => {
+            win::ask_search();
+        }
+        "--launcher" => {
+            win::ask_launcher();
         }
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),
