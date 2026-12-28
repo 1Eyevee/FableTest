@@ -384,9 +384,9 @@ pub fn ask_launcher() -> bool {
 pub fn ask_controls() -> bool {
     notify(controls_message())
 }
-/// Ask the running copy to post a notification.
-pub fn ask_notify(_title: &str, _body: &str) -> bool {
-    // For now, just post a test notification. Later this will carry the data.
+/// Ask the running copy to post a notification. The title and body travel in
+/// the file the caller left in `app::dir()`; this only sends the signal.
+pub fn ask_notify() -> bool {
     notify(notify_message())
 }
 fn notify(msg: u32) -> bool {

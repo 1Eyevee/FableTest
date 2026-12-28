@@ -63,7 +63,11 @@ fn main() {
         "--notify" => {
             let title = arg(1);
             let body = arg(2);
-            win::ask_notify(title, body);
+            // The message cannot ride the window message, so it is handed over
+            // through a file: title on the first line, body from the second.
+            let path = app::dir().join("notify.txt");
+            let _ = std::fs::write(&path, format!("{title}\n{body}"));
+            win::ask_notify();
         }
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),

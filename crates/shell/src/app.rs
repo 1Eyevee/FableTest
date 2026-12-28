@@ -65,6 +65,21 @@ pub fn dir() -> PathBuf {
 pub fn note() -> PathBuf {
     dir().join("taskbar.txt")
 }
+/// The notification payload that `glass --notify` left behind: the title on
+/// the first line, the body from the second on. The file is gone afterwards.
+fn notify_payload() -> (String, String) {
+    let path = dir().join("notify.txt");
+    let payload = std::fs::read_to_string(&path).ok().map(|text| {
+        let mut lines = text.lines();
+        let title = lines.next().unwrap_or_default().to_string();
+        let body = lines.collect::<Vec<_>>().join("\n");
+        (title, body)
+    });
+    let _ = std::fs::remove_file(&path);
+    payload
+        .filter(|(title, _)| !title.is_empty())
+        .unwrap_or_else(|| ("Test".to_string(), "This is a test notification.".to_string()))
+}
 
 /// Something a click can ask for.
 #[derive(Clone, Debug)]
@@ -1612,7 +1627,10 @@ impl App {
             Ev::AltTab => self.open_switcher()?,
             Ev::Launcher => self.open_launcher()?,
             Ev::Controls => self.open_controls()?,
-            Ev::Notify => self.post_notice("Test", "This is a test notification.")?,
+            Ev::Notify => {
+                let (title, body) = notify_payload();
+                self.post_notice(&title, &body)?;
+            }
             Ev::Timer => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());
