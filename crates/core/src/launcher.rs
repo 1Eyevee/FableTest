@@ -30,8 +30,11 @@ pub fn grid(n: usize, w: f32, h: f32, top: f32, icon: f32, gap: f32, label: f32)
 }
 
 /// The places of the apps whose names match `query`, the best matches first. One name per app, in
-/// the order the apps are shown.
+/// the order the apps are shown. An empty query keeps every app in its original order.
 pub fn filter(names: &[String], query: &str) -> Vec<usize> {
+    if query.is_empty() {
+        return (0..names.len()).collect();
+    }
     let mut v: Vec<(u8, String, usize)> = names
         .iter()
         .enumerate()
