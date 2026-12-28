@@ -75,7 +75,7 @@ pub fn under_real_desktop(sheet: isize) {
         let mut class = [0u16; 32];
         let n = GetClassNameW(h, &mut class) as usize;
         let class = String::from_utf16_lossy(&class[..n]);
-        if (class == "Progman" || class == "WorkerW") && crate::win::id(h) != l.0 as isize {
+        if (class == "Progman" || class == "WorkerW") && crate::win::id(h) != l.0 {
             let _ = SetWindowPos(
                 h,
                 Some(HWND_BOTTOM),
@@ -89,6 +89,6 @@ pub fn under_real_desktop(sheet: isize) {
         BOOL(1)
     }
     unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(sheet as isize));
+        let _ = EnumWindows(Some(each), LPARAM(sheet));
     }
 }
