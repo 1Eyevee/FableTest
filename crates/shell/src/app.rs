@@ -4,8 +4,8 @@ use crate::apps::{self, BIN};
 use crate::desktop;
 use crate::gfx::{rect, Align, Color, Gfx, Pixels, Rect};
 use crate::glass::{Glass, Sheet};
-use crate::search::{self, Hit};
 use crate::search::Act as Found;
+use crate::search::{self, Hit};
 use crate::taskbar::{self, Strip};
 use crate::win::{self, Ev};
 use glass_core::config::Config;
@@ -227,7 +227,11 @@ impl App {
         win::show(app.dock.hwnd, true);
         if app.desk.is_some() {
             let (top, bottom) = desktop::wallpaper(&app.cfg.wallpaper);
-            app.desk.as_ref().unwrap().sheet.wallpaper(&app.gfx, top, bottom)?;
+            app.desk
+                .as_ref()
+                .unwrap()
+                .sheet
+                .wallpaper(&app.gfx, top, bottom)?;
             app.paint_desk()?;
             win::show(app.desk.as_ref().unwrap().sheet.hwnd, true);
         }
@@ -258,29 +262,23 @@ impl App {
     fn ours(&self, h: isize) -> bool {
         h == self.bar.hwnd
             || h == self.dock.hwnd
-            || self
-                .desk
-                .as_ref()
-                .is_some_and(|d| d.sheet.hwnd == h)
-            || self
-                .launch
-                .as_ref()
-                .is_some_and(|l| l.glass.hwnd == h)
-            || self
-                .find
-                .as_ref()
-                .is_some_and(|f| f.glass.hwnd == h)
+            || self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h)
+            || self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h)
+            || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
 
     /// Look at the other programs again, and repaint what changed.
     fn look(&mut self) -> Result<()> {
         let mut items = dock::items(&self.cfg.dock.pins, &apps::windows());
-        items.insert(0, Item {
-            exe: LAUNCHER.into(),
-            pinned: true,
-            windows: vec![],
-        });
+        items.insert(
+            0,
+            Item {
+                exe: LAUNCHER.into(),
+                pinned: true,
+                windows: vec![],
+            },
+        );
         items.push(Item {
             exe: BIN.into(),
             pinned: true,
@@ -665,7 +663,12 @@ impl App {
                 }
             }
             for (f, (cx, cy)) in files.iter().zip(&cells) {
-                let r = rect(cx + (CELL_W - DESK_ICON) / 2.0, cy + 4.0, DESK_ICON, DESK_ICON);
+                let r = rect(
+                    cx + (CELL_W - DESK_ICON) / 2.0,
+                    cy + 4.0,
+                    DESK_ICON,
+                    DESK_ICON,
+                );
                 let key = f.path.to_lowercase();
                 match &self.icons[&key] {
                     Some(px) => p.image(&key, px, r, 1.0),
@@ -813,8 +816,13 @@ impl App {
     /// The app a click in the launcher lands on, if any.
     fn launcher_hit(&self, ux: f32, uy: f32) -> Option<String> {
         let hit = self.launcher_cells().iter().position(|c| {
-            rect(c.x - 8.0, c.y - 4.0, LAUNCH_ICON + 16.0, LAUNCH_ICON + LAUNCH_LABEL + 10.0)
-                .contains(ux, uy)
+            rect(
+                c.x - 8.0,
+                c.y - 4.0,
+                LAUNCH_ICON + 16.0,
+                LAUNCH_ICON + LAUNCH_LABEL + 10.0,
+            )
+            .contains(ux, uy)
         })?;
         self.launch
             .as_ref()
@@ -862,8 +870,11 @@ impl App {
         let (pw, ph) = ((w * k) as i32, (h * k) as i32);
         f.glass.place(((sw - pw) / 2, sh / 5, pw, ph))?;
         let (gw, gh) = f.glass.size();
-        f.glass
-            .shape(&self.gfx, rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE), 16.0)?;
+        f.glass.shape(
+            &self.gfx,
+            rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+            16.0,
+        )?;
         self.paint_find()
     }
     fn paint_find(&self) -> Result<()> {
@@ -886,7 +897,12 @@ impl App {
             };
             p.text(
                 shown,
-                rect(FIND_PAD + 18.0, FIND_PAD, w - 2.0 * FIND_PAD - 36.0, FIELD_H),
+                rect(
+                    FIND_PAD + 18.0,
+                    FIND_PAD,
+                    w - 2.0 * FIND_PAD - 36.0,
+                    FIELD_H,
+                ),
                 size,
                 400,
                 if placeholder { TEXT.alpha(0.55) } else { TEXT },
@@ -900,7 +916,14 @@ impl App {
                     p.fill(r, 8.0, Color::WHITE.alpha(0.22));
                 }
                 let t = fit(&self.gfx, &hit.title, r.w * 0.6, 13.5, 500);
-                p.text(&t, rect(r.x + 14.0, r.y, r.w * 0.62, r.h), 13.5, 500, TEXT, Align::Left);
+                p.text(
+                    &t,
+                    rect(r.x + 14.0, r.y, r.w * 0.62, r.h),
+                    13.5,
+                    500,
+                    TEXT,
+                    Align::Left,
+                );
                 let n = fit(&self.gfx, &hit.note, r.w * 0.34, 11.0, 400);
                 p.text(
                     &n,
@@ -1064,12 +1087,9 @@ impl App {
             // The desktop: one click chooses, two open, the right one asks.
             Ev::Down(h, right, x, y) if self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h) => {
                 let (ux, uy) = (x as f32 / k, y as f32 / k);
-                let hit = self
-                    .desk_cells()
-                    .iter()
-                    .position(|(cx, cy)| {
-                        rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0).contains(ux, uy)
-                    });
+                let hit = self.desk_cells().iter().position(|(cx, cy)| {
+                    rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0).contains(ux, uy)
+                });
                 match (hit, right) {
                     (Some(i), true) => {
                         let path = self
@@ -1101,12 +1121,9 @@ impl App {
             }
             Ev::Dbl(h, x, y) if self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h) => {
                 let (ux, uy) = (x as f32 / k, y as f32 / k);
-                let hit = self
-                    .desk_cells()
-                    .iter()
-                    .position(|(cx, cy)| {
-                        rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0).contains(ux, uy)
-                    });
+                let hit = self.desk_cells().iter().position(|(cx, cy)| {
+                    rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0).contains(ux, uy)
+                });
                 if let (Some(i), Some(d)) = (hit, self.desk.as_ref()) {
                     if let Some(f) = d.files.get(i) {
                         apps::launch(&f.path);
@@ -1114,9 +1131,7 @@ impl App {
                 }
             }
             // The launcher: a click opens an app or ends it; typing keeps the grid.
-            Ev::Down(h, _, x, y)
-                if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) =>
-            {
+            Ev::Down(h, _, x, y) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
                 let (ux, uy) = (x as f32 / k, y as f32 / k);
                 // The field at the top is not a click away.
                 if uy >= LAUNCH_TOP - 12.0 {
@@ -1211,10 +1226,7 @@ impl App {
                 if let Some(d) = &mut self.desk {
                     let now = desktop::files();
                     if now != d.files {
-                        let sel = d
-                            .sel
-                            .take()
-                            .filter(|sp| now.iter().any(|f| &f.path == sp));
+                        let sel = d.sel.take().filter(|sp| now.iter().any(|f| &f.path == sp));
                         d.files = now;
                         d.sel = sel;
                         changed = true;
@@ -1278,7 +1290,9 @@ fn fit(gfx: &Gfx, text: &str, width: f32, size: f32, weight: u16) -> String {
     if wide <= width || wide <= 0.0 {
         return text.into();
     }
-    let keep = (text.chars().count() as f32 * width / wide).floor().max(1.0) as usize;
+    let keep = (text.chars().count() as f32 * width / wide)
+        .floor()
+        .max(1.0) as usize;
     let mut s: String = text.chars().take(keep).collect();
     s.push('…');
     s

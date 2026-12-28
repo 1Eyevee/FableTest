@@ -24,20 +24,44 @@ pub enum Act {
 /// The settings worth finding, by the words that look for them: words, label, and the place
 /// Settings opens. An address that does not exist only opens Settings itself.
 const SETTINGS: &[(&str, &str, &str)] = &[
-    ("wi-fi wifi network internet", "Wi-Fi", "ms-settings:network-wifi"),
+    (
+        "wi-fi wifi network internet",
+        "Wi-Fi",
+        "ms-settings:network-wifi",
+    ),
     ("bluetooth", "Bluetooth", "ms-settings:bluetooth"),
     ("sound volume audio", "Sound", "ms-settings:sound"),
-    ("brightness display screen monitor", "Display", "ms-settings:display"),
-    ("notifications", "Notifications", "ms-settings:notifications"),
-    ("apps installed uninstall", "Apps", "ms-settings:apps-features"),
-    ("windows update", "Windows Update", "ms-settings:windowsupdate"),
+    (
+        "brightness display screen monitor",
+        "Display",
+        "ms-settings:display",
+    ),
+    (
+        "notifications",
+        "Notifications",
+        "ms-settings:notifications",
+    ),
+    (
+        "apps installed uninstall",
+        "Apps",
+        "ms-settings:apps-features",
+    ),
+    (
+        "windows update",
+        "Windows Update",
+        "ms-settings:windowsupdate",
+    ),
     ("about pc rename device", "About", "ms-settings:about"),
     (
         "wallpaper background personalise personalize",
         "Personalisation",
         "ms-settings:personalization-background",
     ),
-    ("power battery sleep", "Power & battery", "ms-settings:power-battery"),
+    (
+        "power battery sleep",
+        "Power & battery",
+        "ms-settings:power-battery",
+    ),
 ];
 
 /// Everything the search has for `query`, best first. An empty query finds nothing.
@@ -87,9 +111,7 @@ pub fn collect(query: &str) -> Vec<Hit> {
     }
     // The settings.
     for (words, label, place) in SETTINGS {
-        if words
-            .split(' ')
-            .any(|w| rank(w, q).is_some_and(|r| r <= 2))
+        if words.split(' ').any(|w| rank(w, q).is_some_and(|r| r <= 2))
             || rank(label, q).is_some_and(|r| r <= 2)
         {
             out.push(Hit {
@@ -117,7 +139,14 @@ fn files(q: &str) -> Vec<(String, String, String)> {
     };
     let mut found = vec![];
     let mut looked = 0usize;
-    for sub in ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos"] {
+    for sub in [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Pictures",
+        "Music",
+        "Videos",
+    ] {
         scan(&Path::new(&home).join(sub), q, &mut found, &mut looked, 3);
     }
     // The best matches first, and within them by name.
@@ -134,13 +163,7 @@ fn files(q: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-fn scan(
-    dir: &Path,
-    q: &str,
-    found: &mut Vec<(u8, String, String)>,
-    looked: &mut usize,
-    depth: u8,
-) {
+fn scan(dir: &Path, q: &str, found: &mut Vec<(u8, String, String)>, looked: &mut usize, depth: u8) {
     if depth == 0 || *looked > 4000 || found.len() >= 60 {
         return;
     }

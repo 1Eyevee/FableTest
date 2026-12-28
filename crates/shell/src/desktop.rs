@@ -16,8 +16,7 @@ pub fn files() -> Vec<File> {
         for e in rd.flatten() {
             let p = e.path();
             // desktop.ini is the folder's own settings, not a file to show.
-            if p
-                .file_name()
+            if p.file_name()
                 .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("desktop.ini"))
             {
                 continue;
