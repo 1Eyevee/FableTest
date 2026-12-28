@@ -53,7 +53,10 @@ mod tests {
         let g = grid(4, 240.0, 800.0, 90.0, 64.0, 28.0, 16.0);
         // Two columns of two: the first row starts below the search field and is centred.
         assert_eq!(g[0].x, g[1].x - (64.0 + 28.0));
-        assert_eq!(g[0].y, 90.0 + (800.0 - 90.0 - (2.0 * (64.0 + 16.0 + 28.0) - 28.0)) / 2.0);
+        assert_eq!(
+            g[0].y,
+            90.0 + (800.0 - 90.0 - (2.0 * (64.0 + 16.0 + 28.0) - 28.0)) / 2.0
+        );
         assert_eq!(g[2].y - g[0].y, 64.0 + 16.0 + 28.0);
         assert_eq!(g[2].x, g[0].x);
         assert!(grid(0, 1000.0, 800.0, 90.0, 64.0, 28.0, 16.0).is_empty());

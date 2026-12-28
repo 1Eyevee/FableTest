@@ -426,23 +426,25 @@ impl App {
                             );
                         }
                     }
-                } else match &self.icons[&key] {
-                    Some(px) => p.image(&key, px, r, 1.0),
-                    // A program without an icon gets its first letter.
-                    None => {
-                        p.fill(r.inset(3.0), 11.0, Color::WHITE.alpha(0.25));
-                        p.text(
-                            &apps::name(&i.exe)
-                                .chars()
-                                .take(1)
-                                .collect::<String>()
-                                .to_uppercase(),
-                            r,
-                            s.size * 0.45,
-                            600,
-                            TEXT,
-                            Align::Center,
-                        );
+                } else {
+                    match &self.icons[&key] {
+                        Some(px) => p.image(&key, px, r, 1.0),
+                        // A program without an icon gets its first letter.
+                        None => {
+                            p.fill(r.inset(3.0), 11.0, Color::WHITE.alpha(0.25));
+                            p.text(
+                                &apps::name(&i.exe)
+                                    .chars()
+                                    .take(1)
+                                    .collect::<String>()
+                                    .to_uppercase(),
+                                r,
+                                s.size * 0.45,
+                                600,
+                                TEXT,
+                                Align::Center,
+                            );
+                        }
                     }
                 }
                 if i.exe == BIN {

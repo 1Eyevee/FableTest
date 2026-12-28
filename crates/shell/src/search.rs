@@ -32,7 +32,11 @@ const SETTINGS: &[(&str, &str, &str)] = &[
     ("apps installed uninstall", "Apps", "ms-settings:apps-features"),
     ("windows update", "Windows Update", "ms-settings:windowsupdate"),
     ("about pc rename device", "About", "ms-settings:about"),
-    ("wallpaper background personalise personalize", "Personalisation", "ms-settings:personalization-background"),
+    (
+        "wallpaper background personalise personalize",
+        "Personalisation",
+        "ms-settings:personalization-background",
+    ),
     ("power battery sleep", "Power & battery", "ms-settings:power-battery"),
 ];
 

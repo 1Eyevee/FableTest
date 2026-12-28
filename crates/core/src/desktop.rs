@@ -27,12 +27,7 @@ pub fn sorted(mut v: Vec<File>) -> Vec<File> {
 pub fn cells(n: usize, left: f32, top: f32, w: f32, h: f32, cw: f32, ch: f32) -> Vec<(f32, f32)> {
     let rows = (h / ch).floor().max(1.0) as usize;
     (0..n)
-        .map(|i| {
-            (
-                left + (i / rows) as f32 * cw,
-                top + (i % rows) as f32 * ch,
-            )
-        })
+        .map(|i| (left + (i / rows) as f32 * cw, top + (i % rows) as f32 * ch))
         .collect()
 }
 
@@ -50,9 +45,7 @@ mod tests {
     fn folders_come_first_and_names_ignore_case() {
         let v = sorted(vec![f("zebra", false), f("Apple", true), f("mango", false)]);
         assert_eq!(
-            v.iter()
-                .map(|f| f.name.as_str())
-                .collect::<Vec<_>>(),
+            v.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["Apple", "mango", "zebra"]
         );
     }

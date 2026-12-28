@@ -90,9 +90,6 @@ pub fn under_real_desktop(sheet: isize) {
         BOOL(1)
     }
     unsafe {
-        let _ = EnumWindows(
-            Some(each),
-            LPARAM(sheet as isize),
-        );
+        let _ = EnumWindows(Some(each), LPARAM(sheet as isize));
     }
 }

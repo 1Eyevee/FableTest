@@ -26,9 +26,9 @@ pub fn rank(name: &str, query: &str) -> Option<u8> {
 /// Returns `None` for anything else, and for a division by zero.
 pub fn sum(text: &str) -> Option<f64> {
     if text.len() > 64
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b'.' | b' '))
+        || !text.bytes().all(|b| {
+            b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b'.' | b' ')
+        })
     {
         return None;
     }
@@ -38,7 +38,10 @@ pub fn sum(text: &str) -> Option<f64> {
     {
         return None;
     }
-    let mut p = Parser { b: text.as_bytes(), i: 0 };
+    let mut p = Parser {
+        b: text.as_bytes(),
+        i: 0,
+    };
     let v = p.expr()?;
     p.skip();
     if p.i != p.b.len() || !v.is_finite() {
