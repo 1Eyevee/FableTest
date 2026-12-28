@@ -126,6 +126,15 @@ struct Controls {
     glass: Glass,
 }
 
+/// The app switcher while it is open: a row of large app icons.
+struct Switcher {
+    glass: Glass,
+    /// The apps to show, in the order they were opened.
+    apps: Vec<String>,
+    /// The one chosen so far.
+    sel: usize,
+}
+
 pub struct App {
     gfx: Gfx,
     cfg: Config,
@@ -154,6 +163,8 @@ pub struct App {
     find: Option<Find>,
     /// The control panel, while it is open.
     controls: Option<Controls>,
+    /// The app switcher, while it is open.
+    switcher: Option<Switcher>,
 }
 
 fn clock() -> String {
@@ -223,6 +234,7 @@ impl App {
             launch: None,
             find: None,
             controls: None,
+            switcher: None,
         };
         app.bar.shape(
             &app.gfx,
@@ -274,6 +286,7 @@ impl App {
             || self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h)
             || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
             || self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h)
+            || self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
 
@@ -1004,7 +1017,11 @@ impl App {
         let y = (BAR_H * k) as i32 + (4 * k) as i32;
         c.glass.place((x, y, pw, ph))?;
         let (gw, gh) = c.glass.size();
-        c.glass.shape(&self.gfx, rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE), 12.0)?;
+        c.glass.shape(
+            &self.gfx,
+            rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+            12.0,
+        )?;
         self.paint_controls()
     }
     /// Paint the control panel contents.
@@ -1015,12 +1032,128 @@ impl App {
         let (w, _) = c.glass.size();
         c.glass.paint(&self.gfx, |p| {
             // Placeholder contents for now.
-            p.text("Control Panel", rect(12.0, 12.0, w - 24.0, 24.0), 14.0, 700, TEXT, Align::Left);
-            p.text("Wi-Fi", rect(12.0, 48.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
-            p.text("Bluetooth", rect(12.0, 76.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
-            p.text("Sound", rect(12.0, 104.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
-            p.text("Brightness", rect(12.0, 132.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
-            p.text("Dark / Light", rect(12.0, 160.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
+            p.text(
+                "Control Panel",
+                rect(12.0, 12.0, w - 24.0, 24.0),
+                14.0,
+                700,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Wi-Fi",
+                rect(12.0, 48.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Bluetooth",
+                rect(12.0, 76.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Sound",
+                rect(12.0, 104.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Brightness",
+                rect(12.0, 132.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Dark / Light",
+                rect(12.0, 160.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+        })
+    }
+
+    /// Open the app switcher: a row of large app icons in the centre of the screen.
+    fn open_switcher(&mut self) -> Result<()> {
+        if self.switcher.is_some() {
+            return Ok(());
+        }
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        // Gather the running apps (excluding ours).
+        let apps = apps::windows()
+            .into_iter()
+            .filter(|w| !self.ours(w.hwnd))
+            .map(|w| w.exe)
+            .collect();
+        self.switcher = Some(Switcher {
+            glass,
+            apps,
+            sel: 0,
+        });
+        self.place_switcher()?;
+        Ok(())
+    }
+    /// Size the app switcher for its apps, put it in the centre, and paint it.
+    fn place_switcher(&mut self) -> Result<()> {
+        const EDGE: f32 = 18.0;
+        const ICON: f32 = 96.0;
+        const GAP: f32 = 24.0;
+        let Some(s) = self.switcher.as_mut() else {
+            return Ok(());
+        };
+        let k = s.glass.scale;
+        let n = s.apps.len().max(1);
+        let w = (n as f32 * (ICON + GAP) - GAP + 2.0 * EDGE).max(300.0);
+        let h = ICON + 2.0 * EDGE + 40.0;
+        let (sw, sh, _) = win::screen();
+        let (pw, ph) = ((w * k) as i32, (h * k) as i32);
+        let x = (sw - pw) / 2;
+        let y = (sh - ph) / 2;
+        s.glass.place((x, y, pw, ph))?;
+        let (gw, gh) = s.glass.size();
+        s.glass.shape(&self.gfx, rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE), 16.0)?;
+        self.paint_switcher()
+    }
+    /// Paint the app switcher contents.
+    fn paint_switcher(&self) -> Result<()> {
+        let Some(s) = &self.switcher else {
+            return Ok(());
+        };
+        let (w, _) = s.glass.size();
+        s.glass.paint(&self.gfx, |p| {
+            const ICON: f32 = 96.0;
+            const GAP: f32 = 24.0;
+            let n = s.apps.len().max(1);
+            let total = n as f32 * (ICON + GAP) - GAP;
+            let x0 = (w - total) / 2.0;
+            for (i, exe) in s.apps.iter().enumerate() {
+                let x = x0 + i as f32 * (ICON + GAP);
+                let y = (w - (ICON + 40.0)) / 2.0;
+                let r = rect(x, y, ICON, ICON);
+                // Highlight the chosen one.
+                if i == s.sel {
+                    p.fill(r.inset(4.0), 10.0, Color::WHITE.alpha(0.25));
+                }
+                // Placeholder: just the first letter of the app name.
+                let name = apps::name(exe);
+                let letter = name.chars().take(1).collect::<String>().to_uppercase();
+                p.fill(r, 12.0, Color::WHITE.alpha(0.15));
+                p.text(&letter, r, ICON * 0.5, 600, TEXT, Align::Center);
+                // The name under the icon.
+                let t = fit(&self.gfx, &name, ICON + GAP, 11.0, 400);
+                p.text(&t, rect(x - GAP / 2.0, y + ICON + 4.0, ICON + GAP, 16.0), 11.0, 400, TEXT.alpha(0.8), Align::Center);
+            }
         })
     }
 
