@@ -1013,8 +1013,8 @@ impl App {
         let (sw, _, _) = win::screen();
         let (pw, ph) = ((W * k) as i32, (h * k) as i32);
         // Position below the menu bar, on the right side.
-        let x = sw - pw - (20 * k) as i32;
-        let y = (BAR_H * k) as i32 + (4 * k) as i32;
+        let x = sw - pw - (20.0 * k) as i32;
+        let y = (BAR_H * k) as i32 + (4.0 * k) as i32;
         c.glass.place((x, y, pw, ph))?;
         let (gw, gh) = c.glass.size();
         c.glass.shape(
