@@ -1591,6 +1591,7 @@ impl App {
             // The Windows key was tapped, or the launcher was asked for.
             Ev::WinKey => self.open_find()?,
             Ev::Launcher => self.open_launcher()?,
+            Ev::Controls => self.open_controls()?,
             Ev::Timer => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());

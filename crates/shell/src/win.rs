@@ -28,6 +28,8 @@ pub enum Ev {
     WinKey,
     /// The launcher was asked for, from the dock or from `glass --launcher`.
     Launcher,
+    /// The control panel was asked for, from the bar or from `glass --controls`.
+    Controls,
     /// One of our windows lost the keyboard.
     Inactive(isize),
     Timer,
@@ -90,7 +92,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher, controls] = IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -135,6 +137,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == quit && quit != 0 => push(Ev::Quit),
         _ if m == winkey && winkey != 0 => push(Ev::WinKey),
         _ if m == launcher && launcher != 0 => push(Ev::Launcher),
+        _ if m == controls && controls != 0 => push(Ev::Controls),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)
