@@ -1122,7 +1122,11 @@ impl App {
         let y = (sh - ph) / 2;
         s.glass.place((x, y, pw, ph))?;
         let (gw, gh) = s.glass.size();
-        s.glass.shape(&self.gfx, rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE), 16.0)?;
+        s.glass.shape(
+            &self.gfx,
+            rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+            16.0,
+        )?;
         self.paint_switcher()
     }
     /// Paint the app switcher contents.
@@ -1152,7 +1156,14 @@ impl App {
                 p.text(&letter, r, ICON * 0.5, 600, TEXT, Align::Center);
                 // The name under the icon.
                 let t = fit(&self.gfx, &name, ICON + GAP, 11.0, 400);
-                p.text(&t, rect(x - GAP / 2.0, y + ICON + 4.0, ICON + GAP, 16.0), 11.0, 400, TEXT.alpha(0.8), Align::Center);
+                p.text(
+                    &t,
+                    rect(x - GAP / 2.0, y + ICON + 4.0, ICON + GAP, 16.0),
+                    11.0,
+                    400,
+                    TEXT.alpha(0.8),
+                    Align::Center,
+                );
             }
         })
     }
