@@ -826,8 +826,7 @@ impl App {
         })?;
         self.launch
             .as_ref()
-            .and_then(|l| l.shown.get(hit))
-            .and_then(|si| l.paths.get(*si))
+            .and_then(|l| l.shown.get(hit).and_then(|&si| l.paths.get(si)))
             .cloned()
     }
     /// Keep only the apps whose names match what has been typed.
@@ -994,7 +993,7 @@ impl App {
             },
             Act::Path(path) => apps::launch(&path),
             Act::Copy(text) => copy(&text),
-            Act::Web(phrase) => apps::launch(&web(phrase)),
+            Act::Web(phrase) => apps::launch(&web(&phrase)),
             Act::Pin(exe) => {
                 self.cfg.dock.pins.push(exe);
                 self.save();
@@ -1165,8 +1164,7 @@ impl App {
                 let path = self
                     .launch
                     .as_ref()
-                    .and_then(|l| l.shown.first())
-                    .and_then(|si| l.paths.get(*si))
+                    .and_then(|l| l.shown.first().and_then(|&si| l.paths.get(si)))
                     .cloned();
                 self.launch = None;
                 if let Some(p) = path {
@@ -1314,7 +1312,7 @@ fn copy(text: &str) {
                 std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr as *mut u16, wide.len());
                 let _ = GlobalUnlock(mem);
             }
-            let _ = SetClipboardData(CF_UNICODETEXT, HANDLE(mem.0));
+            let _ = SetClipboardData(13, Some(HANDLE(mem.0)));
         }
         let _ = CloseClipboard();
     }

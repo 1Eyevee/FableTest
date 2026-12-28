@@ -210,7 +210,7 @@ impl Sheet {
     }
 
     /// Move or resize the window, in pixels. It stays below everything.
-    pub fn place(&mut self, gfx: &Gfx, at: (i32, i32, i32, i32)) -> Result<()> {
+    pub fn place(&mut self, _gfx: &Gfx, at: (i32, i32, i32, i32)) -> Result<()> {
         if self.at != at {
             self.at = at;
             win::place_sheet(self.hwnd, at.0, at.1, at.2, at.3);

@@ -2,7 +2,7 @@
 //! reads the list afterwards, so nothing is called back in the middle of something else.
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
@@ -391,7 +391,7 @@ fn keys() {
         return;
     };
     // A low-level hook only works on a thread that reads messages.
-    if unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), hi, 0) }.is_err() {
+    if unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard), Some(hi.into()), 0) }.is_err() {
         return;
     }
     let mut msg = MSG::default();
@@ -399,7 +399,7 @@ fn keys() {
 }
 
 /// Whether the Windows key is down and we swallowed its press.
-static HELD: Cell<bool> = const { Cell::new(false) };
+static HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n < 0 {
@@ -413,8 +413,8 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 || GetAsyncKeyState(VK_SHIFT) < 0
                 || GetAsyncKeyState(VK_MENU) < 0
         };
-        if w.0 == WM_KEYDOWN.0 as usize && !other {
-            HELD.set(true);
+        if w.0 == WM_KEYDOWN as usize && !other {
+            HELD.store(true, Ordering::SeqCst);
             unsafe {
                 let _ = PostMessageW(
                     Some(hwnd(HOOKED.load(Ordering::SeqCst))),
@@ -426,7 +426,7 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             // The Start menu must not open.
             return LRESULT(1);
         }
-        if w.0 == WM_KEYUP.0 as usize && HELD.replace(false) {
+        if w.0 == WM_KEYUP as usize && HELD.swap(false, Ordering::SeqCst) {
             return LRESULT(1);
         }
     }
