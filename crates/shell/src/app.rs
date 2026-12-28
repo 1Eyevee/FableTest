@@ -146,6 +146,15 @@ struct Notice {
     at: std::time::Instant,
 }
 
+/// The volume pop-up: a glass overlay that appears when volume changes.
+struct VolumePopUp {
+    glass: Glass,
+    /// The volume level, 0 to 100.
+    level: u8,
+    /// When it was shown, for fading.
+    at: std::time::Instant,
+}
+
 pub struct App {
     gfx: Gfx,
     cfg: Config,
@@ -178,6 +187,8 @@ pub struct App {
     switcher: Option<Switcher>,
     /// Notification banners, newest last.
     notices: Vec<Notice>,
+    /// The volume pop-up, if it is showing.
+    volume: Option<VolumePopUp>,
 }
 
 fn clock() -> String {
@@ -249,6 +260,7 @@ impl App {
             controls: None,
             switcher: None,
             notices: vec![],
+            volume: None,
         };
         app.bar.shape(
             &app.gfx,
@@ -301,6 +313,7 @@ impl App {
             || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
             || self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h)
             || self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h)
+            || self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h)
             || self.notices.iter().any(|n| n.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
@@ -1242,6 +1255,68 @@ impl App {
             })?;
         }
         Ok(())
+    }
+
+    /// Show the volume pop-up: a glass overlay with a volume bar.
+    fn show_volume(&mut self, level: u8) -> Result<()> {
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.volume = Some(VolumePopUp {
+            glass,
+            level,
+            at: std::time::Instant::now(),
+        });
+        self.place_volume()
+    }
+    /// Size and place the volume pop-up, then paint it.
+    fn place_volume(&mut self) -> Result<()> {
+        const EDGE: f32 = 16.0;
+        const W: f32 = 200.0;
+        const H: f32 = 120.0;
+        let (sw, sh, _) = win::screen();
+        let k = self.bar.scale;
+        let (pw, ph) = ((W * k) as i32, (H * k) as i32);
+        // Centre it on the screen.
+        let x = (sw - pw) / 2;
+        let y = (sh - ph) / 2;
+        if let Some(v) = self.volume.as_mut() {
+            v.glass.place((x, y, pw, ph))?;
+            let (gw, gh) = v.glass.size();
+            v.glass.shape(
+                &self.gfx,
+                rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+                16.0,
+            )?;
+        }
+        self.paint_volume()
+    }
+    /// Paint the volume pop-up: a bar and the percentage.
+    fn paint_volume(&self) -> Result<()> {
+        let Some(v) = &self.volume else {
+            return Ok(());
+        };
+        let (w, h) = v.glass.size();
+        v.glass.paint(&self.gfx, |p| {
+            const BAR_H: f32 = 24.0;
+            const BAR_W: f32 = 160.0;
+            let x = (w - BAR_W) / 2.0;
+            let y = (h - BAR_H) / 2.0;
+            // Background bar.
+            p.fill(rect(x, y, BAR_W, BAR_H), 8.0, Color::WHITE.alpha(0.15));
+            // Filled part.
+            let fill = (v.level as f32 / 100.0) * BAR_W;
+            p.fill(rect(x, y, fill, BAR_H), 8.0, Color::WHITE.alpha(0.6));
+            // Percentage text.
+            let text = format!("{}%", v.level);
+            p.text(
+                &text,
+                rect(x, y + BAR_H + 8.0, BAR_W, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Center,
+            );
+        })
     }
 
     fn save(&self) {
