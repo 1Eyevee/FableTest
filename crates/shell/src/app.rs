@@ -1597,8 +1597,9 @@ impl App {
                 // Click on a notification dismisses it.
                 self.notices.retain(|n| n.glass.hwnd != h);
             }
-            // The Windows key was tapped, or the launcher was asked for.
+            // The Windows key was tapped, Alt+Tab was pressed, or the launcher was asked for.
             Ev::WinKey => self.open_find()?,
+            Ev::AltTab => self.open_switcher()?,
             Ev::Launcher => self.open_launcher()?,
             Ev::Controls => self.open_controls()?,
             Ev::Notify => self.post_notice("Test", "This is a test notification.")?,

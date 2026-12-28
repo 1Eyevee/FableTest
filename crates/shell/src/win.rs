@@ -26,6 +26,8 @@ pub enum Ev {
     Key(isize, u16),
     /// The Windows key was tapped by itself: search opens instead of the Windows Start menu.
     WinKey,
+    /// Alt+Tab was pressed: the app switcher opens instead of Windows' own.
+    AltTab,
     /// The launcher was asked for, from the dock or from `glass --launcher`.
     Launcher,
     /// The control panel was asked for, from the bar or from `glass --controls`.
@@ -51,12 +53,13 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 7]> = const { Cell::new([0; 7]) };
+    static IDS: Cell<[u32; 8]> = const { Cell::new([0; 8]) };
 }
 
 /// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
 static HOOKED: AtomicIsize = AtomicIsize::new(0);
 static HOOK_MSG: AtomicU32 = AtomicU32::new(0);
+static HOOK_MSG2: AtomicU32 = AtomicU32::new(0);
 
 fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
@@ -94,7 +97,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher, controls, notify] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab] = IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -138,6 +141,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == explorer && explorer != 0 => push(Ev::Explorer),
         _ if m == quit && quit != 0 => push(Ev::Quit),
         _ if m == winkey && winkey != 0 => push(Ev::WinKey),
+        _ if m == alttab && alttab != 0 => push(Ev::AltTab),
         _ if m == launcher && launcher != 0 => push(Ev::Launcher),
         _ if m == controls && controls != 0 => push(Ev::Controls),
         _ if m == notify && notify != 0 => push(Ev::Notify),
@@ -155,6 +159,9 @@ fn quit_message() -> u32 {
 }
 fn winkey_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopWinKey")) }
+}
+fn alttab_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopAltTab")) }
 }
 fn launcher_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenLauncher")) }
@@ -177,6 +184,7 @@ pub fn register() -> Result<()> {
             launcher_message(),
             controls_message(),
             notify_message(),
+            alttab_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -395,6 +403,7 @@ fn notify(msg: u32) -> bool {
 pub fn hook(host: isize) -> Result<()> {
     HOOKED.store(host, Ordering::SeqCst);
     HOOK_MSG.store(winkey_message(), Ordering::SeqCst);
+    HOOK_MSG2.store(alttab_message(), Ordering::SeqCst);
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(keys)
@@ -408,6 +417,7 @@ const VK_RWIN: u32 = 0x5C;
 const VK_CONTROL: i32 = 0x11;
 const VK_SHIFT: i32 = 0x10;
 const VK_MENU: i32 = 0x12;
+const VK_TAB: u32 = 0x09;
 
 fn keys() {
     let Ok(hi) = (unsafe { GetModuleHandleW(None) }) else {
@@ -423,6 +433,8 @@ fn keys() {
 
 /// Whether the Windows key is down and we swallowed its press.
 static HELD: AtomicBool = AtomicBool::new(false);
+/// Whether an Alt+Tab press is in flight: its Tab and Alt releases must be swallowed too.
+static TAB_HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n < 0 {
@@ -452,6 +464,34 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if w.0 == WM_KEYUP as usize && HELD.swap(false, Ordering::SeqCst) {
             return LRESULT(1);
         }
+    }
+    if k.vkCode == VK_TAB {
+        // Alt+Tab opens the app switcher. Ctrl+Alt+Tab and plain Tab pass through.
+        let alt = unsafe { GetAsyncKeyState(VK_MENU) < 0 };
+        let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL) < 0 };
+        if w.0 == WM_KEYDOWN as usize && alt && !ctrl {
+            TAB_HELD.store(true, Ordering::SeqCst);
+            unsafe {
+                let _ = PostMessageW(
+                    Some(hwnd(HOOKED.load(Ordering::SeqCst))),
+                    HOOK_MSG2.load(Ordering::SeqCst),
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            // Windows' own switcher must not open.
+            return LRESULT(1);
+        }
+        if w.0 == WM_KEYUP as usize && TAB_HELD.load(Ordering::SeqCst) {
+            return LRESULT(1);
+        }
+    }
+    if w.0 == WM_KEYUP as usize
+        && k.vkCode == VK_MENU as u32
+        && TAB_HELD.swap(false, Ordering::SeqCst)
+    {
+        // Alt's release belongs to the Alt+Tab we swallowed.
+        return LRESULT(1);
     }
     unsafe { CallNextHookEx(None, n, w, l) }
 }
