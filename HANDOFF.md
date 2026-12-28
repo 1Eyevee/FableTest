@@ -79,7 +79,7 @@ Safety rules, which are part of the design:
 | Stage | Contents | State |
 |---|---|---|
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
-| 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built; pull request 2; CI is the first test.** Nothing has run on a real PC yet. |
+| 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | Not started |
 | 4 | Sign-in screen and lock (needs the open decision above) | Not started |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
@@ -143,7 +143,7 @@ How it works, in short:
 |---|---|
 | Core logic (14 unit tests) | Passes on GitHub's machines: `cargo test --workspace`. The new ones cover the desktop order and layout, the launcher grid and filtering, the search ranking, and the sum parser. |
 | Whole workspace compiles for Windows | CI: `cargo clippy --workspace --all-targets` with `-Dwarnings` must stay clean. |
-| Running on Windows | Stage 1 yes, on GitHub's Windows Server machine. Stage 2: CI is the first test — the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. |
+| Running on Windows | Stage 1 and stage 2 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
 | Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. Only the owner can look at it, on their own PC, when they choose to run it. |
 
 ![Stage 1 on GitHub's Windows machine](docs/images/stage-1-ci.png)
