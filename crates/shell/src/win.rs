@@ -51,7 +51,7 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 5]> = const { Cell::new([0; 5]) };
+    static IDS: Cell<[u32; 7]> = const { Cell::new([0; 7]) };
 }
 
 /// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
