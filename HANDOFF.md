@@ -78,7 +78,7 @@ changing the boot logo; replacing virtual desktops and Win+Tab; desktop widgets.
 
 | Stage | Contents | State |
 |---|---|---|
-| 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Code written, type-checked and linted. Never run on Windows yet.** |
+| 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | Not started |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | Not started |
 | 4 | Sign-in screen and lock (needs the open decision above) | Not started |
@@ -128,10 +128,14 @@ How it works, in short:
 |---|---|
 | Core logic (8 unit tests) | Passes: `cargo test -p glass-core` |
 | Whole workspace compiles for Windows | Yes: `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu` with `-Dwarnings` is clean |
-| Running on Windows | **Not done.** The code was written on Linux, where it cannot be linked or run. The first CI run on the pull request is the first real test. Expect bugs. |
+| Running on Windows | Yes, on GitHub's Windows Server 2025 machine: the bar and dock appear, the taskbar is hidden and comes back after `--quit`, the guard restarts it after a forced kill. See the picture below. Menus, clicks and magnification have not been exercised. |
 | Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. Only the owner can look at it, on their own PC, when they choose to run it. |
 
-Things most likely to need fixing on first run:
+![Stage 1 on GitHub's Windows machine](docs/images/stage-1-ci.png)
+
+The repository is public because GitHub would not run Actions on it while private (a billing limit on the account).
+
+Not yet exercised, so most likely to hide bugs:
 
 - whether icons from `IShellItemImageFactory::GetImage` arrive with the right alpha and row order (`apps::icon`);
 - menu focus: the menu takes the keyboard with `SetForegroundWindow` and closes on `WM_ACTIVATE` inactive;
@@ -162,17 +166,9 @@ RUSTFLAGS=-Dwarnings cargo clippy --workspace --all-targets --target x86_64-pc-w
 cargo fmt --all --check
 ```
 
-## Blocked right now
-
-The first CI run did not start: GitHub refused it with "recent account payments have failed or your spending limit needs
-to be increased" (the repository is private, so Actions minutes are billed to the owner's account). Nothing is wrong with
-the code or the workflow as far as that run shows. Ways forward: fix the billing or spending limit under GitHub Settings,
-Billing and plans; make the repository public (Actions are free there). Testing on the owner's PC is not allowed.
-
 ## Next steps, in order
 
-1. Get the CI run on the stage 1 pull request green. Read the `pictures` artifact (`before`, `desktop`, `after`) and fix
-   what the screenshots show.
+1. Stage 1's CI is green. After each push, read the `pictures` artifact (`before`, `desktop`, `after`).
 2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
    Say so plainly when handing over; the owner will see it first when they run it themselves.
 3. Merge stage 1, then stage 2: an own desktop window behind everything (wallpaper, Desktop files), the launcher, search,
