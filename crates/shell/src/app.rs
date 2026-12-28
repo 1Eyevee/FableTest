@@ -121,6 +121,11 @@ struct Find {
     sel: usize,
 }
 
+/// The control panel while it is open: a dropdown from the menu bar.
+struct Controls {
+    glass: Glass,
+}
+
 pub struct App {
     gfx: Gfx,
     cfg: Config,
@@ -147,6 +152,8 @@ pub struct App {
     launch: Option<Launch>,
     /// The search field, while it is open.
     find: Option<Find>,
+    /// The control panel, while it is open.
+    controls: Option<Controls>,
 }
 
 fn clock() -> String {
@@ -215,6 +222,7 @@ impl App {
             desk,
             launch: None,
             find: None,
+            controls: None,
         };
         app.bar.shape(
             &app.gfx,
@@ -265,6 +273,7 @@ impl App {
             || self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h)
             || self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h)
             || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
+            || self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
 
@@ -318,8 +327,8 @@ impl App {
         let (g, right) = (
             &self.gfx,
             format!(
-                "{}{}",
-                battery().map_or(String::new(), |b| format!("{b}%      ")),
+                "{}{} ⚙",
+                battery().map_or(String::new(), |b| format!("{b}%  ")),
                 self.clock
             ),
         );
@@ -966,6 +975,55 @@ impl App {
         Ok(true)
     }
 
+    /// Open the control panel as a dropdown from the menu bar, on the right.
+    fn open_controls(&mut self) -> Result<()> {
+        if self.controls.is_some() {
+            return Ok(());
+        }
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.controls = Some(Controls { glass });
+        self.place_controls()?;
+        win::focus(self.controls.as_ref().map_or(0, |c| c.glass.hwnd));
+        Ok(())
+    }
+    /// Size the control panel for its contents, put it in place, and paint it.
+    fn place_controls(&mut self) -> Result<()> {
+        const EDGE: f32 = 12.0;
+        const W: f32 = 280.0;
+        let Some(c) = self.controls.as_mut() else {
+            return Ok(());
+        };
+        let k = c.glass.scale;
+        // Height will depend on contents; for now a fixed size.
+        let h = 320.0;
+        let (sw, _, _) = win::screen();
+        let (pw, ph) = ((W * k) as i32, (h * k) as i32);
+        // Position below the menu bar, on the right side.
+        let x = sw - pw - (20 * k) as i32;
+        let y = (BAR_H * k) as i32 + (4 * k) as i32;
+        c.glass.place((x, y, pw, ph))?;
+        let (gw, gh) = c.glass.size();
+        c.glass.shape(&self.gfx, rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE), 12.0)?;
+        self.paint_controls()
+    }
+    /// Paint the control panel contents.
+    fn paint_controls(&self) -> Result<()> {
+        let Some(c) = &self.controls else {
+            return Ok(());
+        };
+        let (w, _) = c.glass.size();
+        c.glass.paint(&self.gfx, |p| {
+            // Placeholder contents for now.
+            p.text("Control Panel", rect(12.0, 12.0, w - 24.0, 24.0), 14.0, 700, TEXT, Align::Left);
+            p.text("Wi-Fi", rect(12.0, 48.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
+            p.text("Bluetooth", rect(12.0, 76.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
+            p.text("Sound", rect(12.0, 104.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
+            p.text("Brightness", rect(12.0, 132.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
+            p.text("Dark / Light", rect(12.0, 160.0, w - 24.0, 20.0), 12.0, 500, TEXT, Align::Left);
+        })
+    }
+
     fn save(&self) {
         let _ = std::fs::write(dir().join("config.toml"), self.cfg.to_text());
     }
@@ -1055,6 +1113,13 @@ impl App {
             }
             Ev::Down(h, _, x, _) if h == self.bar.hwnd && (x as f32 / k) < 42.0 => {
                 self.system_menu()?
+            }
+            Ev::Down(h, _, x, _) if h == self.bar.hwnd => {
+                // The gear icon on the far right opens the control panel.
+                let (w, _) = self.bar.size();
+                if (x as f32 / k) > w - 40.0 {
+                    self.open_controls()?;
+                }
             }
             Ev::Move(h, x, y) if self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h) => {
                 let m = self.menu.as_mut().unwrap();
@@ -1211,6 +1276,12 @@ impl App {
             },
             Ev::Inactive(h) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => {
                 self.find = None
+            }
+            Ev::Key(h, 0x1B) if self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h) => {
+                self.controls = None
+            }
+            Ev::Inactive(h) if self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h) => {
+                self.controls = None
             }
             // The Windows key was tapped, or the launcher was asked for.
             Ev::WinKey => self.open_find()?,
