@@ -156,6 +156,13 @@ RUSTFLAGS=-Dwarnings cargo clippy --workspace --all-targets --target x86_64-pc-w
 cargo fmt --all --check
 ```
 
+## Blocked right now
+
+The first CI run did not start: GitHub refused it with "recent account payments have failed or your spending limit needs
+to be increased" (the repository is private, so Actions minutes are billed to the owner's account). Nothing is wrong with
+the code or the workflow as far as that run shows. Ways forward: fix the billing or spending limit under GitHub Settings,
+Billing and plans; make the repository public (Actions are free there); or build and test on the owner's PC.
+
 ## Next steps, in order
 
 1. Get the CI run on the stage 1 pull request green. Read the `pictures` artifact (`before`, `desktop`, `after`) and fix
