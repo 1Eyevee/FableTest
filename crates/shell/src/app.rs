@@ -78,7 +78,12 @@ fn notify_payload() -> (String, String) {
     let _ = std::fs::remove_file(&path);
     payload
         .filter(|(title, _)| !title.is_empty())
-        .unwrap_or_else(|| ("Test".to_string(), "This is a test notification.".to_string()))
+        .unwrap_or_else(|| {
+            (
+                "Test".to_string(),
+                "This is a test notification.".to_string(),
+            )
+        })
 }
 
 /// Something a click can ask for.
