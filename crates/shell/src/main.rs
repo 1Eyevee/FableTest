@@ -27,6 +27,7 @@ const HELP: &str = "glass [option]
   --restore   bring the Windows taskbar back, whatever happened
   --search    open the search field of the running copy
   --launcher  open the launcher of the running copy
+  --controls  open the control panel of the running copy
   --version
 
 The Windows key opens search. Ctrl+Alt+Shift+W brings Windows back at any time.";
@@ -54,6 +55,9 @@ fn main() {
         }
         "--launcher" => {
             win::ask_launcher();
+        }
+        "--controls" => {
+            win::ask_controls();
         }
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),

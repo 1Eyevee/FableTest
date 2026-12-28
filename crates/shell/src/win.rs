@@ -153,6 +153,9 @@ fn winkey_message() -> u32 {
 fn launcher_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenLauncher")) }
 }
+fn controls_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenControls")) }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -163,6 +166,7 @@ pub fn register() -> Result<()> {
             quit_message(),
             winkey_message(),
             launcher_message(),
+            controls_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -357,6 +361,10 @@ pub fn ask_search() -> bool {
 /// Ask the running copy to open the launcher.
 pub fn ask_launcher() -> bool {
     notify(launcher_message())
+}
+/// Ask the running copy to open the control panel.
+pub fn ask_controls() -> bool {
+    notify(controls_message())
 }
 fn notify(msg: u32) -> bool {
     unsafe {
