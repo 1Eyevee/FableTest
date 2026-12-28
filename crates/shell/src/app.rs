@@ -127,6 +127,7 @@ struct Controls {
 }
 
 /// The app switcher while it is open: a row of large app icons.
+#[allow(dead_code)]
 struct Switcher {
     glass: Glass,
     /// The apps to show, in the order they were opened.
@@ -136,6 +137,7 @@ struct Switcher {
 }
 
 /// A notification banner waiting to be shown or already shown.
+#[allow(dead_code)]
 struct Notice {
     glass: Glass,
     /// The headline text.
@@ -147,6 +149,7 @@ struct Notice {
 }
 
 /// The volume pop-up: a glass overlay that appears when volume changes.
+#[allow(dead_code)]
 struct VolumePopUp {
     glass: Glass,
     /// The volume level, 0 to 100.
@@ -1112,6 +1115,7 @@ impl App {
     }
 
     /// Open the app switcher: a row of large app icons in the centre of the screen.
+    #[allow(dead_code)]
     fn open_switcher(&mut self) -> Result<()> {
         if self.switcher.is_some() {
             return Ok(());
@@ -1133,6 +1137,7 @@ impl App {
         Ok(())
     }
     /// Size the app switcher for its apps, put it in the centre, and paint it.
+    #[allow(dead_code)]
     fn place_switcher(&mut self) -> Result<()> {
         const EDGE: f32 = 18.0;
         const ICON: f32 = 96.0;
@@ -1158,6 +1163,7 @@ impl App {
         self.paint_switcher()
     }
     /// Paint the app switcher contents.
+    #[allow(dead_code)]
     fn paint_switcher(&self) -> Result<()> {
         let Some(s) = &self.switcher else {
             return Ok(());
@@ -1258,6 +1264,7 @@ impl App {
     }
 
     /// Show the volume pop-up: a glass overlay with a volume bar.
+    #[allow(dead_code)]
     fn show_volume(&mut self, level: u8) -> Result<()> {
         let k = self.bar.scale;
         let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
@@ -1269,6 +1276,7 @@ impl App {
         self.place_volume()
     }
     /// Size and place the volume pop-up, then paint it.
+    #[allow(dead_code)]
     fn place_volume(&mut self) -> Result<()> {
         const EDGE: f32 = 16.0;
         const W: f32 = 200.0;
@@ -1291,6 +1299,7 @@ impl App {
         self.paint_volume()
     }
     /// Paint the volume pop-up: a bar and the percentage.
+    #[allow(dead_code)]
     fn paint_volume(&self) -> Result<()> {
         let Some(v) = &self.volume else {
             return Ok(());
