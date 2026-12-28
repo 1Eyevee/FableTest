@@ -11,6 +11,12 @@ Windows app still runs. It should look like their own operating system, includin
 "Glass Desktop" is a working name. The owner may choose another; it lives in `APP` in `crates/core/src/lib.rs` and in the
 `name` setting.
 
+## Hard limit: nothing touches the owner's PC
+
+The owner said on 2026-12-28, in capitals: do not run anything on their PC, do not install anything there, do not change
+anything there. Build in the cloud only. Test only on GitHub's Windows machines. The owner installs and runs the finished
+program themselves, when they choose to. Do not ask to connect to the PC.
+
 ## Decisions the owner made
 
 | Question | Decision |
@@ -123,7 +129,7 @@ How it works, in short:
 | Core logic (8 unit tests) | Passes: `cargo test -p glass-core` |
 | Whole workspace compiles for Windows | Yes: `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu` with `-Dwarnings` is clean |
 | Running on Windows | **Not done.** The code was written on Linux, where it cannot be linked or run. The first CI run on the pull request is the first real test. Expect bugs. |
-| Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. It must be looked at on a real PC. |
+| Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. Only the owner can look at it, on their own PC, when they choose to run it. |
 
 Things most likely to need fixing on first run:
 
@@ -161,18 +167,19 @@ cargo fmt --all --check
 The first CI run did not start: GitHub refused it with "recent account payments have failed or your spending limit needs
 to be increased" (the repository is private, so Actions minutes are billed to the owner's account). Nothing is wrong with
 the code or the workflow as far as that run shows. Ways forward: fix the billing or spending limit under GitHub Settings,
-Billing and plans; make the repository public (Actions are free there); or build and test on the owner's PC.
+Billing and plans; make the repository public (Actions are free there). Testing on the owner's PC is not allowed.
 
 ## Next steps, in order
 
 1. Get the CI run on the stage 1 pull request green. Read the `pictures` artifact (`before`, `desktop`, `after`) and fix
    what the screenshots show.
-2. Run `glass.exe --try` on the owner's PC (Windows 11, x64) and look at the live glass, the icons and the menus.
+2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
+   Say so plainly when handing over; the owner will see it first when they run it themselves.
 3. Merge stage 1, then stage 2: an own desktop window behind everything (wallpaper, Desktop files), the launcher, search,
    and a low-level keyboard hook on its own thread so the Windows key opens search instead of Start.
 4. Ask the sign-in question again before stage 4.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The guide (stage 6)
-   should use real screenshots from the PC.
+   should use screenshots from the CI run.
 
 ## Licence
 
