@@ -1115,7 +1115,6 @@ impl App {
     }
 
     /// Open the app switcher: a row of large app icons in the centre of the screen.
-    #[allow(dead_code)]
     fn open_switcher(&mut self) -> Result<()> {
         if self.switcher.is_some() {
             return Ok(());
@@ -1134,10 +1133,10 @@ impl App {
             sel: 0,
         });
         self.place_switcher()?;
+        win::focus(self.switcher.as_ref().map_or(0, |s| s.glass.hwnd));
         Ok(())
     }
     /// Size the app switcher for its apps, put it in the centre, and paint it.
-    #[allow(dead_code)]
     fn place_switcher(&mut self) -> Result<()> {
         const EDGE: f32 = 18.0;
         const ICON: f32 = 96.0;
@@ -1163,12 +1162,11 @@ impl App {
         self.paint_switcher()
     }
     /// Paint the app switcher contents.
-    #[allow(dead_code)]
     fn paint_switcher(&self) -> Result<()> {
         let Some(s) = &self.switcher else {
             return Ok(());
         };
-        let (w, _) = s.glass.size();
+        let (w, h) = s.glass.size();
         s.glass.paint(&self.gfx, |p| {
             const ICON: f32 = 96.0;
             const GAP: f32 = 24.0;
@@ -1177,7 +1175,7 @@ impl App {
             let x0 = (w - total) / 2.0;
             for (i, exe) in s.apps.iter().enumerate() {
                 let x = x0 + i as f32 * (ICON + GAP);
-                let y = (w - (ICON + 40.0)) / 2.0;
+                let y = (h - (ICON + 40.0)) / 2.0;
                 let r = rect(x, y, ICON, ICON);
                 // Highlight the chosen one.
                 if i == s.sel {
@@ -1212,7 +1210,11 @@ impl App {
             body: body.to_string(),
             at: std::time::Instant::now(),
         });
-        self.place_notices()
+        let hwnd = self.notices.last().map_or(0, |n| n.glass.hwnd);
+        self.place_notices()?;
+        // Show the new banner without stealing the keyboard from whatever is open.
+        win::show(hwnd, true);
+        Ok(())
     }
     /// Size and place every notification banner, then paint them.
     fn place_notices(&mut self) -> Result<()> {
@@ -1273,7 +1275,9 @@ impl App {
             level,
             at: std::time::Instant::now(),
         });
-        self.place_volume()
+        self.place_volume()?;
+        win::focus(self.volume.as_ref().map_or(0, |v| v.glass.hwnd));
+        Ok(())
     }
     /// Size and place the volume pop-up, then paint it.
     #[allow(dead_code)]
@@ -1593,6 +1597,12 @@ impl App {
             Ev::Inactive(h) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
                 self.volume = None
             }
+            Ev::Key(h, 0x1B) if self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                self.switcher = None
+            }
+            Ev::Inactive(h) if self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                self.switcher = None
+            }
             Ev::Down(h, _, _, _) if self.notices.iter().any(|n| n.glass.hwnd == h) => {
                 // Click on a notification dismisses it.
                 self.notices.retain(|n| n.glass.hwnd != h);
@@ -1606,6 +1616,18 @@ impl App {
             Ev::Timer => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());
+                }
+                // Banners fade away a few seconds after they were posted.
+                let stale = self
+                    .notices
+                    .iter()
+                    .any(|n| n.at.elapsed() >= std::time::Duration::from_secs(5));
+                if stale {
+                    self.notices
+                        .retain(|n| n.at.elapsed() < std::time::Duration::from_secs(5));
+                    if !self.notices.is_empty() {
+                        self.place_notices()?;
+                    }
                 }
                 // The desktop files can change while we are not looking.
                 let mut changed = false;
