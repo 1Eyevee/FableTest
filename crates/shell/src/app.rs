@@ -1578,6 +1578,16 @@ impl App {
             Ev::Inactive(h) if self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h) => {
                 self.controls = None
             }
+            Ev::Key(h, 0x1B) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
+                self.volume = None
+            }
+            Ev::Inactive(h) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
+                self.volume = None
+            }
+            Ev::Down(h, _, _, _) if self.notices.iter().any(|n| n.glass.hwnd == h) => {
+                // Click on a notification dismisses it.
+                self.notices.retain(|n| n.glass.hwnd != h);
+            }
             // The Windows key was tapped, or the launcher was asked for.
             Ev::WinKey => self.open_find()?,
             Ev::Launcher => self.open_launcher()?,
