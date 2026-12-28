@@ -30,6 +30,8 @@ pub enum Ev {
     Launcher,
     /// The control panel was asked for, from the bar or from `glass --controls`.
     Controls,
+    /// A notification was asked for, from `glass --notify`.
+    Notify,
     /// One of our windows lost the keyboard.
     Inactive(isize),
     Timer,
@@ -92,7 +94,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher, controls] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher, controls, notify] = IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -138,6 +140,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == winkey && winkey != 0 => push(Ev::WinKey),
         _ if m == launcher && launcher != 0 => push(Ev::Launcher),
         _ if m == controls && controls != 0 => push(Ev::Controls),
+        _ if m == notify && notify != 0 => push(Ev::Notify),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)
@@ -159,6 +162,9 @@ fn launcher_message() -> u32 {
 fn controls_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenControls")) }
 }
+fn notify_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopNotify")) }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -170,6 +176,7 @@ pub fn register() -> Result<()> {
             winkey_message(),
             launcher_message(),
             controls_message(),
+            notify_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -368,6 +375,11 @@ pub fn ask_launcher() -> bool {
 /// Ask the running copy to open the control panel.
 pub fn ask_controls() -> bool {
     notify(controls_message())
+}
+/// Ask the running copy to post a notification.
+pub fn ask_notify(_title: &str, _body: &str) -> bool {
+    // For now, just post a test notification. Later this will carry the data.
+    notify(notify_message())
 }
 fn notify(msg: u32) -> bool {
     unsafe {

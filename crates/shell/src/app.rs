@@ -1592,6 +1592,7 @@ impl App {
             Ev::WinKey => self.open_find()?,
             Ev::Launcher => self.open_launcher()?,
             Ev::Controls => self.open_controls()?,
+            Ev::Notify => self.post_notice("Test", "This is a test notification.")?,
             Ev::Timer => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());

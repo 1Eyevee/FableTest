@@ -28,6 +28,7 @@ const HELP: &str = "glass [option]
   --search    open the search field of the running copy
   --launcher  open the launcher of the running copy
   --controls  open the control panel of the running copy
+  --notify    post a notification banner (title body)
   --version
 
 The Windows key opens search. Ctrl+Alt+Shift+W brings Windows back at any time.";
@@ -58,6 +59,11 @@ fn main() {
         }
         "--controls" => {
             win::ask_controls();
+        }
+        "--notify" => {
+            let title = arg(1);
+            let body = arg(2);
+            win::ask_notify(title, body);
         }
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),
