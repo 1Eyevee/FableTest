@@ -387,7 +387,7 @@ const VK_SHIFT: i32 = 0x10;
 const VK_MENU: i32 = 0x12;
 
 fn keys() {
-    let Ok(hi) = unsafe { GetModuleHandleW(None) } else {
+    let Ok(hi) = (unsafe { GetModuleHandleW(None) }) else {
         return;
     };
     // A low-level hook only works on a thread that reads messages.
