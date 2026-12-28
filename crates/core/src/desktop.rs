@@ -24,7 +24,7 @@ pub fn sorted(mut v: Vec<File>) -> Vec<File> {
 /// Places `n` icons in the `w` × `h` area that starts at `left`, `top`: down the first column,
 /// then the next, as the Windows desktop does it. `cw` × `ch` is one cell, in units of the
 /// interface.
-pub fn cells(n: usize, left: f32, top: f32, w: f32, h: f32, cw: f32, ch: f32) -> Vec<(f32, f32)> {
+pub fn cells(n: usize, left: f32, top: f32, _w: f32, h: f32, cw: f32, ch: f32) -> Vec<(f32, f32)> {
     let rows = (h / ch).floor().max(1.0) as usize;
     (0..n)
         .map(|i| (left + (i / rows) as f32 * cw, top + (i % rows) as f32 * ch))
