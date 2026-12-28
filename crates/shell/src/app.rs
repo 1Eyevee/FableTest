@@ -135,6 +135,17 @@ struct Switcher {
     sel: usize,
 }
 
+/// A notification banner waiting to be shown or already shown.
+struct Notice {
+    glass: Glass,
+    /// The headline text.
+    title: String,
+    /// The body text, if any.
+    body: String,
+    /// When it was posted, for ordering and fading.
+    at: std::time::Instant,
+}
+
 pub struct App {
     gfx: Gfx,
     cfg: Config,
@@ -165,6 +176,8 @@ pub struct App {
     controls: Option<Controls>,
     /// The app switcher, while it is open.
     switcher: Option<Switcher>,
+    /// Notification banners, newest last.
+    notices: Vec<Notice>,
 }
 
 fn clock() -> String {
@@ -235,6 +248,7 @@ impl App {
             find: None,
             controls: None,
             switcher: None,
+            notices: vec![],
         };
         app.bar.shape(
             &app.gfx,
@@ -287,6 +301,7 @@ impl App {
             || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
             || self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h)
             || self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h)
+            || self.notices.iter().any(|n| n.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
 
@@ -1166,6 +1181,67 @@ impl App {
                 );
             }
         })
+    }
+
+    /// Post a notification: a glass banner in the top right that fades after a few seconds.
+    fn post_notice(&mut self, title: &str, body: &str) -> Result<()> {
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.notices.push(Notice {
+            glass,
+            title: title.to_string(),
+            body: body.to_string(),
+            at: std::time::Instant::now(),
+        });
+        self.place_notices()
+    }
+    /// Size and place every notification banner, then paint them.
+    fn place_notices(&mut self) -> Result<()> {
+        const EDGE: f32 = 16.0;
+        const W: f32 = 320.0;
+        const H: f32 = 80.0;
+        const GAP: f32 = 8.0;
+        let (sw, _, _) = win::screen();
+        let k = self.bar.scale;
+        let (pw, ph) = ((W * k) as i32, (H * k) as i32);
+        // Stack them from the top right, newest at the bottom of the stack.
+        for (i, n) in self.notices.iter_mut().enumerate() {
+            let y = (EDGE + i as f32 * (H + GAP)) * k;
+            let x = sw - pw - (EDGE * k) as i32;
+            n.glass.place((x, y as i32, pw, ph))?;
+            let (gw, gh) = n.glass.size();
+            n.glass.shape(
+                &self.gfx,
+                rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+                12.0,
+            )?;
+        }
+        self.paint_notices()
+    }
+    /// Paint every notification banner.
+    fn paint_notices(&self) -> Result<()> {
+        for n in &self.notices {
+            let (w, _) = n.glass.size();
+            n.glass.paint(&self.gfx, |p| {
+                p.text(
+                    &n.title,
+                    rect(12.0, 12.0, w - 24.0, 24.0),
+                    14.0,
+                    700,
+                    TEXT,
+                    Align::Left,
+                );
+                p.text(
+                    &n.body,
+                    rect(12.0, 40.0, w - 24.0, 32.0),
+                    12.0,
+                    400,
+                    TEXT.alpha(0.8),
+                    Align::Left,
+                );
+            })?;
+        }
+        Ok(())
     }
 
     fn save(&self) {
