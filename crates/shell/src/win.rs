@@ -390,11 +390,19 @@ pub fn ask_notify() -> bool {
     notify(notify_message())
 }
 fn notify(msg: u32) -> bool {
-    unsafe {
-        FindWindowW(HOST, None)
-            .and_then(|h| PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)))
-            .is_ok()
+    // The running copy may still be starting up: its host window appears a moment
+    // after the process does, and a command posted before that is lost. Look for
+    // the window a few times before giving up, so `--quit` sent just after a start
+    // (or after the guard restarts a crashed copy) still gets through.
+    for _ in 0..20 {
+        unsafe {
+            if let Ok(h) = FindWindowW(HOST, None) {
+                return PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)).is_ok();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    false
 }
 
 /// A thread of its own that watches the keyboard: the Windows key tapped by itself opens search
@@ -433,7 +441,8 @@ fn keys() {
 
 /// Whether the Windows key is down and we swallowed its press.
 static HELD: AtomicBool = AtomicBool::new(false);
-/// Whether an Alt+Tab press is in flight: its Tab and Alt releases must be swallowed too.
+/// Whether an Alt+Tab press is in flight: its Tab releases are swallowed too, and
+/// Alt's release ends the sequence (it is let through, so Windows does not keep Alt down).
 static TAB_HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -486,12 +495,12 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             return LRESULT(1);
         }
     }
-    if w.0 == WM_KEYUP as usize
-        && k.vkCode == VK_MENU as u32
-        && TAB_HELD.swap(false, Ordering::SeqCst)
-    {
-        // Alt's release belongs to the Alt+Tab we swallowed.
-        return LRESULT(1);
+    if w.0 == WM_KEYUP as usize && k.vkCode == VK_MENU as u32 {
+        // Alt's release ends the Alt+Tab we swallowed, if one was in flight. Its
+        // press was let through to Windows, so the release is let through too:
+        // swallowing it would leave Alt stuck down, turning every later key into
+        // Alt+key. Resetting is a no-op when no Alt+Tab was swallowed.
+        TAB_HELD.store(false, Ordering::SeqCst);
     }
     unsafe { CallNextHookEx(None, n, w, l) }
 }
