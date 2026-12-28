@@ -80,7 +80,7 @@ Safety rules, which are part of the design:
 |---|---|---|
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
-| 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | Not started |
+| 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **In progress**: control panel, app switcher, notification banners, and volume pop-up structures built. Pull request 3. |
 | 4 | Sign-in screen and lock (needs the open decision above) | Not started |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
