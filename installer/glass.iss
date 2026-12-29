@@ -166,13 +166,9 @@ begin
     '/c echo ' + Msg + '>> "%TEMP%\glass-uninstall-trace.txt"', '', SW_HIDE, ewWaitUntilTerminated, RC);
 end;
 
-{ Fires at the very start of the uninstall, before any step event - the earliest
-  point this script can observe. If the trace file is missing entirely, the
-  uninstaller stopped before this code ever ran. }
-procedure InitializeUninstall;
-begin
-  Trace('I');
-end;
+{ The earliest point this script can observe is the step event itself - Inno 6
+  has no separate uninstall-initialize event to hook. If the trace file is
+  missing entirely, the uninstaller stopped before this code ever ran. }
 
 { F11: run the auto sign-in wizard in a REAL console and capture glass's exit code.
   Plain `cmd /c glass.exe` is broken here: glass.exe is windows-subsystem in release
