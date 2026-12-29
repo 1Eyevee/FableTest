@@ -79,10 +79,10 @@ These are built into the design and survive everything else:
 
 ### Where the installer comes from
 
-Glass Window is built automatically on GitHub. Every successful build run uploads two
-things as downloadable **artifacts**: `glass.exe` (the program itself) and
-`glass-setup.exe` (the installer). You get the installer from the run's *Artifacts*
-section on GitHub — download `glass-setup.exe` and keep it somewhere you can find it
+Glass Window is built automatically on GitHub. Every successful build run uploads downloadable **artifacts**:
+`glass-setup` (containing the installer `glass-setup.exe`) and `glass-window`
+(containing the program `glass.exe`). You get the installer from the *Artifacts* section of the
+newest green run on the `stage-5-installer` branch (pull request #5), until the merge. Download `glass-setup.exe` and keep it somewhere you can find it
 (Downloads is fine).
 
 ### What Windows will say first (SmartScreen)
@@ -724,6 +724,10 @@ stay, so a reinstall finds everything as you left it); *Yes* to wipe `config.tom
 than a checkbox in the wizard — Inno Setup cannot add a checkbox to its standard
 confirmation; the choice is the same.) If you uninstall from a script silently, the switch
 for wiping is the `GLASS_REMOVECONFIG=1` environment variable.
+
+If a `GlassWindow` folder is still there after the wizard finishes and its only content
+is `unins000.exe`, that is a known race between the uninstaller and antivirus software
+on busy machines - it is safe to delete the folder; just mention it.
 
 > **📷 S35 · the uninstall wizard** — *Screen: the uninstaller wizard. State: the first
 > page, with the Glass Window name and the uninstall/modify choice. Moment: right after
