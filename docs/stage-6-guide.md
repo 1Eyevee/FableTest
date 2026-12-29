@@ -797,10 +797,12 @@ every start, the hatch and `--restore` keep you usable while the problem is look
 Two small files can outlive a crash and confuse a restart:
 
 - **`gate.txt`** stands while the gate is up. A gate that *dies* without cleaning up — a
-  hard crash or a kill — leaves it standing, and the desktop then raises the gate every
-  second until the desktop itself is gone or sign-in is switched off. Fix: the hatch
-  (section 6) ends the desktop and the marker with it, or delete the file with Glass
-  Window not running. (A strike counter mirroring the guard's is a recorded fast-follow.)
+  hard crash or a kill — leaves it standing, and the desktop would raise the gate every
+  second forever; after three such quick deaths in a row the desktop's watch gives up and
+  stops raising, mirroring the guard's strike rule. The marker stays, so the state is
+  inspectable and a manual gate still works: the hatch (section 6) ends the desktop and the
+  marker with it, `glass.exe --gate` raises the gate by hand (a healthy one re-arms the
+  watch), or delete the file with Glass Window not running.
 - **`taskbar.txt`** stands exactly while the taskbar is hidden. If it is standing and no
   Glass Window is running, `glass.exe --restore` clears it and puts the taskbar back.
 

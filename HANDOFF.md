@@ -17,9 +17,8 @@ The owner said on 2026-12-28, in capitals: do not run anything on their PC, do n
 anything there. Build in the cloud only. Test only on GitHub's Windows machines. The owner installs and runs the finished
 program themselves, when they choose to. Do not ask to connect to the PC.
 
-**Owner update:** the owner cannot live-test yet — stage 5 is merged, the guide is drafted, and the
-fast-follows have landed except the gate strike counter; the guide's reconciliation pass and the merges
-are what is left. When everything is done, the owner will plug the agent in with full access to the PC
+**Owner update:** the owner cannot live-test yet — stage 5 is merged with every fast-follow landed
+(the guide's reconciliation pass included), and CI is working through the installer compile. When everything is done, the owner will plug the agent in with full access to the PC
 for the live tests, screenshots and any fixes. Until that plug-in happens, this hard limit stays fully
 in force: nothing is installed, run, or changed on the owner's machine.
 
@@ -89,8 +88,8 @@ Safety rules, which are part of the design:
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
 | 4 | Sign-in screen and lock | **Built and smoke-tested on GitHub's Windows machine** (run 41, commit `e75c08d`): 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration + the hatch watch). The gate itself awaits the owner's first live test. Pull request 4, waiting for the owner to merge. |
-| 5 | Settings window, installer, uninstaller, start with Windows | **Merged on `stage-5-installer`**: 5a (settings window), 5b (start with Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks), 4e (credential hardening), plus the fast-follows (guard-restart mutex retry, autostart hardening, the reviewer-fix batch). Pull request 5 is open against `main`; CI is running on it. |
-| 6 | Guide with pictures | **Drafted**: `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes, appendix checklist. A reconciliation pass for the 5a tags is in flight. |
+| 5 | Settings window, installer, uninstaller, start with Windows | **Merged on `stage-5-installer`**: 5a (settings window), 5b (start with Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks), 4e (credential hardening), plus the fast-follows (guard-restart mutex retry, autostart hardening, the reviewer-fix batch, bounded smoke waits, the gate strike counter). Pull request 5 is open against `main`; CI is running on it. |
+| 6 | Guide with pictures | **Drafted and reconciled**: `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes, appendix checklist; every tag checked against the shipped code. Pictures come from the owner's PC in the access phase. |
 
 ## What exists now
 
@@ -255,7 +254,7 @@ The owner's first live test will exercise it for real.
 
 | | |
 |---|---|
-| Unit tests (29 in core, 37 in shell) | Passes on GitHub's machines: `cargo test --workspace`. They cover the desktop order and layout, the launcher grid and filtering, the search ranking, the sum parser, the settings row model, the guard's strike rule, the credential file's corrupt-versus-absent note, and the single-instance wait. |
+| Unit tests (29 in core, 44 in shell) | Passes on GitHub's machines: `cargo test --workspace`. They cover the desktop order and layout, the launcher grid and filtering, the search ranking, the sum parser, the settings row model, the guard's strike rule, the gate watch's strike counter, the credential file's corrupt-versus-absent note, and the single-instance wait. |
 | Whole workspace compiles for Windows | CI: `cargo clippy --workspace --all-targets` with `-Dwarnings` must stay clean. |
 | Running on Windows | Stages 1–4 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
 | The installer (5d) | CI compiles `installer/glass.iss` with iscc (choco fallback), checks its exit code, and uploads a `glass-setup` artifact beside `glass-window`. `smoke.ps1` then runs a bounded installer section: silent install, the installed copy runs and quits, the Run key and shortcuts are there, auto sign-in is absent, silent uninstall keeps `config.toml` and `gate.cred`, and the runner is cleaned. It probes `AutoAdminLogon` and `DefaultPassword`. The smoke seeds `signin.enabled = false` from the very first config write: the 5b gate marker would otherwise cover the photo pass and outlive `--quit`. |
@@ -302,8 +301,11 @@ itself too: when the desktop's host window has been gone for over five seconds �
 gave up — the cover comes off, while a crash the guard answers in well under a second never outlasts the grace. The
 gate never closes on losing focus, on purpose, and a Win tap while it is up still opens search behind the cover,
 which leaves the gate alone. A gate that dies without cleaning up — a hard crash or a kill — leaves its marker
-standing, and the desktop then raises it every second until the desktop itself is gone or sign-in is switched off;
-a strike counter mirroring the guard's is a fast-follow candidate. A password check that fails for a reason other than a wrong password counts as wrong (fail
+standing, and the desktop would then raise it every second forever; a strike counter now mirrors the guard's:
+a raise whose gate dies within 5 seconds earns a strike, three quick deaths in a row stop the auto-raise watch
+(the marker stays, so the state is inspectable and a manual `glass --gate` still works, and a healthy manual
+gate re-arms the watch), while a gate that lives 60 healthy seconds or lifts cleanly resets the count. Manual
+raises are never refused — only the watch consults strikes. A password check that fails for a reason other than a wrong password counts as wrong (fail
 closed) and says so. Waking from sleep re-covers the session only when the wake passes through a real lock and
 unlock. The account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
 `User Account Pictures`, newest wins.
@@ -352,9 +354,11 @@ cargo fmt --all --check
 1. Stage 5 is merged on `stage-5-installer` — every milestone is in: 5a (settings window), 5b (start with
    Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks),
    4e (credential hardening), plus the fast-follows (the guard-restart mutex retry, the autostart
-   hardening, and the reviewer-fix batch). Pull request 5 is open against `main`; CI is running on it.
+   hardening, the reviewer-fix batch, the bounded smoke waits, and the gate strike counter).
+   Pull request 5 is open against `main`; CI is running on it.
 2. Stage 6 guide: the draft is at `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes,
-   appendix checklist; a reconciliation pass for the 5a tags is in flight. Runners can capture windows
+   appendix checklist; the reconciliation pass is merged and every tag was checked against the
+   shipped code. Runners can capture windows
    (stage 3's `pictures` artifact proves it) but have no real GPU blur, so the finished guide uses pictures
    from the owner's PC.
 3. Owner-access phase, after all build work: live-test everything CI could not — the gate's password path
@@ -364,8 +368,8 @@ cargo fmt --all --check
    Microsoft account accepts — the full email or the short name. Fix what is found, take the screenshots,
    re-run the drill.
 4. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2,
-   then 3, then 4, then 5. Of the fast-follows the audits recorded, the guard-restart mutex race has
-   landed; the gate strike counter is still open.
+   then 3, then 4, then 5. Of the fast-follows the audits recorded, all have landed, the gate strike
+   counter included.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The
    guide uses pictures from the owner's PC, captured during the access phase.
 
