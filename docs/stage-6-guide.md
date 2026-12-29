@@ -289,10 +289,10 @@ A thin strip across the top of the screen.
 
 - **Left:** the Glass Window mark. Click it and a menu drops down with exactly these
   rows: **Sleep**, **Restart…**, **Shut Down…**, then a gap, then **Lock**, **Lock for
-  real**, **Sign Out**, then a gap, then **Back to Windows**. (Section 5 explains Lock vs
-  Lock for real; section 6 explains Back to Windows.) Next to the mark, the name of the
-  app in front. *[TBC:5a] A **Settings…** row is planned to join this menu when the
-  settings window lands; until then the menu is exactly the seven rows above.*
+  real**, **Sign Out**, **Settings…**, then a gap, then **Back to Windows**. (Section 5
+  explains Lock vs Lock for real; section 6 explains Back to Windows; **Settings…**
+  opens the settings window described further down this section.) Next to the mark,
+  the name of the app in front.
 - **Right:** Wi-Fi, sound, battery, a control panel button, and the date and clock.
 
 > **📷 S16 · the bar** — *Screen: the menu bar, full width. State: idle desktop, an app
@@ -300,8 +300,9 @@ A thin strip across the top of the screen.
 > strip, cropped tight.*
 >
 > **📷 S17 · the logo menu** — *Screen: the menu dropped from the mark. State: all rows
-> visible — Sleep, Restart…, Shut Down…, Lock, Lock for real, Sign Out, Back to Windows.
-> Moment: right after clicking the mark. Size: menu cropped, bar included for context.*
+> visible — Sleep, Restart…, Shut Down…, Lock, Lock for real, Sign Out, Settings…, Back
+> to Windows. Moment: right after clicking the mark. Size: menu cropped, bar included
+> for context.*
 
 ### The dock
 
@@ -401,37 +402,76 @@ glass pop-up. It needs sound hardware; on a machine without any it is quietly sk
 > *Notifications and the volume pop-up can take focus for a moment; the worst case is a
 > stale banner until the next click — known, cosmetic.*
 
-### The settings window *[TBC:5a]*
+### The settings window
 
 The settings window edits your saved settings. It is raised from the logo menu (the
-**Settings…** row) or from a terminal with `glass.exe --settings` — both are being built
-in milestone 5a and are not in the program's `--help` list yet; until they land, the
-settings live in the file `%LOCALAPPDATA%\GlassWindow\config.toml` itself.
+**Settings…** row) or from a terminal with `glass.exe --settings` — which asks the
+running copy to open the window. If no copy is running, the command looks for one for
+about two seconds and then exits quietly (exit 0, no window): start Glass Window
+first, then ask.
 
-The window shows five fields, in this order:
+The window is a glass panel in the middle of the screen, titled **Settings**, with
+six rows, a note line under them, and two buttons at the bottom: **Save** on the
+left and **Apply and restart** on the right. The rows edit a **draft** — a copy of
+your config — and **merely opening the window never writes `config.toml`**: nothing
+is saved until you press **Enter** or **Save** (or **Apply and restart**).
+**Escape** or clicking away closes the window and drops the draft unsaved.
 
-| Field | What it is | Applies… |
+The six rows, in the order the window shows them:
+
+| Row | What it edits | Applies… |
 |---|---|---|
-| `name` | The name Glass Window shows as itself | **live** — the next frame |
-| `wallpaper` | A painted preset — `aurora`, `dusk`, `moss` — or the path of a picture of your own | **live** |
-| `live_glass` | The real blur, or the painted fallback tint | **needs a restart** — it is read once, when the windows are built |
-| sign-in `enabled` | Whether the gate exists at all | **live** — and the gate re-reads the settings each time it is raised, so the next gate sees it too |
-| sign-in `picture` | The path of the picture on the gate | **live**, same as above |
+| **Name** | The name of your system — the menu bar carries it when no app is in front | **live** — the bar shows the new name on its next look |
+| **Wallpaper** | A painted name — `aurora`, `dusk`, `moss` — or the path of a picture | **live** — the desktop repaints the wallpaper as soon as you save |
+| **Live glass** | Blur what is behind the glass; off paints plain panels | **needs a restart** — it is read once, when the windows are built |
+| **Sign-in** | Whether the sign-in gate stands at boot and on Lock | **live** — the gate re-reads the config each time it is raised, so the next gate sees it |
+| **Sign-in picture** | The path of a picture, or empty for a painted circle | **live**, same as above |
+| **Start with Windows** | Whether Glass Window starts when you sign in | **live — and no field of the config at all** (see below) |
 
-Plus, when this window lands, a **Start with Windows** toggle for the Run entry the
-installer writes is planned to join the fields above; until then that entry is
-switched from a terminal with `glass.exe --autostart on|off|status` (section 5
-explains the words and what they do).
+One plain word about the **Wallpaper** row: the painter only paints those three
+gradients. A path of your own picture is stored in the settings, but the desktop
+paints the fallback (`aurora`) until a picture-wallpaper painter lands — the name
+or path is remembered, and the painting comes with the painter.
 
-The window behaves like the launcher: it takes the keyboard when raised, Tab and the
-arrow keys move between rows, typing edits the focused row, **Enter saves**, **Escape
-closes without saving**, and clicking another window closes it. The "needs a restart"
-fields say so in the window; the safe manual path is `glass.exe --quit` and then relaunch
+The **Start with Windows** row is the odd one out, deliberately: its state lives in
+the Run entry the installer writes, not in `config.toml`. Flipping the switch writes
+the Run value at once — through the same code as `glass.exe --autostart` (section 5)
+— with no restart, and it is never saved to the config file and never part of the
+draft. That means it takes effect the moment you flip it: **Escape and clicking away
+do not undo it.** If the write ever fails, the note line says so and the window
+stays up; nothing is lost.
+
+The note line under the rows tells you what the row the keyboard stands on takes;
+while a **Live glass** change stands, it says "Live glass needs a restart to take
+effect" instead.
+
+**How the window takes input.** It takes the keyboard when raised, like the launcher:
+**Tab** and **↓** move down, **Shift+Tab** and **↑** move up, wrapping at the ends;
+typing edits the focused text row and **Backspace** erases; **Space** flips the
+switch on a toggle row; **Enter saves** and closes. Clicking a row selects it, and
+clicking a toggle row flips it too; clicking another window puts the settings away.
+
+**Save** writes `config.toml` whole — first to a temporary file beside it, then
+renamed over the old one in one step — so the gate, which re-reads the config when
+it is raised, never sees half a file.
+
+**Apply and restart** is worth understanding before you press it. It saves, then ends
+the program on purpose with a dedicated exit code (3), so the guard can tell a
+settings restart apart from a crash (which ends 1). But the guard restarts the
+program on *any* code but 0, and it does not treat a settings restart kindly forever:
+a run that ends inside 60 seconds of healthy uptime counts toward the quick-crash
+count, and **three quick ends in a row make the guard give up for good** — the
+taskbar comes back and Glass Window stays off until you launch it yourself from the
+Start Menu or the desktop shortcut (section 6 explains the count). So press it when
+you mean it; three fast presses in a row land you on the ordinary Windows desktop,
+not a restarted Glass Window. If you would rather not use the button, the safe
+manual path for a restart-needing change is `glass.exe --quit` and then relaunching
 from the Start Menu.
 
 > **📷 S28 · the settings window** — *Screen: the settings window, centred on the
-> blurred desktop. State: all rows visible. Moment: right after opening. Size: window
-> cropped. [TBC:5a — final layout unknown; capture whatever 5a ships.]*
+> blurred desktop. State: all six rows visible — Name, Wallpaper, Live glass, Sign-in,
+> Sign-in picture, Start with Windows — with the note line and the Save / Apply and
+> restart buttons. Moment: right after opening. Size: window cropped.*
 >
 > **📷 S29 · a live change** — *Screen: the desktop. State: the wallpaper field changed to
 > a different preset and saved — the desktop shows the new wallpaper without any restart.
@@ -786,19 +826,28 @@ They run inside the same Windows host process, so there is one icon to show. Kno
 limitation.
 
 **How do I stop Glass Window starting at login?**
-Run `glass.exe --autostart off` from a terminal — it removes the "start with
-Windows" entry, and needs no admin. `--autostart status` tells you whether the
-entry is on (exit 0 = on, 1 = off). Uninstalling removes the entry either way.
+Flip the **Start with Windows** switch in the settings window (section 4) — it takes
+effect the moment you flip it — or run `glass.exe --autostart off` from a terminal.
+Both need no admin. `--autostart status` tells you whether the entry is on (exit 0 =
+on, 1 = off). Uninstalling removes the entry either way.
+
+**I pressed "Apply and restart" in the settings window and landed on the ordinary
+Windows desktop. What happened?**
+The guard restarts Glass Window on any exit code but 0, and it does not tell a
+settings restart apart from a crash: presses that come inside 60 seconds of healthy
+uptime add to the quick-crash count, and three quick ends in a row make the guard
+give up for good — the taskbar comes back and Glass Window stays off until you
+launch it yourself from the Start Menu or the desktop shortcut (section 6 explains
+the count; a fresh launch starts it again from zero).
 
 **How do I see what version I have?**
 `glass.exe --version` prints the name and version.
 
 **What is the full list of commands?**
 `glass.exe --help` — the program prints its own list: `(nothing)`, `--try`, `--quit`,
-`--restore`, `--search`, `--launcher`, `--controls`, `--gate`, `--lock`, `--notify`,
-`--set-credential`, `--credential-status`, `--auth-check`, `--autostart on|off|status`,
-`--autologon status|off|set`, `--version`. (The settings flag — `--settings` — joins
-this list with milestone 5a *[TBC:5a]*.)
+`--restore`, `--search`, `--launcher`, `--controls`, `--settings`, `--gate`, `--lock`,
+`--notify`, `--set-credential`, `--credential-status`, `--auth-check`,
+`--autostart on|off|status`, `--autologon status|off|set`, `--version`.
 
 **Where does everything live?**
 `%LOCALAPPDATA%\GlassWindow\` — `config.toml` (settings), `gate.cred` (the Glass password
@@ -836,7 +885,7 @@ reinstall afterwards if you want the machine left with Glass Window in place.
 | S14 | 3 | Gate | Power row: Sleep, Restart, Shut Down | Any time the gate is up | Crop (bottom strip) |
 | S15 | 3 | Desktop | Gate just lifted by the right password | Immediately after correct Enter | Full |
 | S16 | 4 | Menu bar | Idle bar, full width, app name shown | Quiet moment | Crop (strip) |
-| S17 | 4 | Logo menu | All rows: Sleep, Restart…, Shut Down…, Lock, Lock for real, Sign Out, Back to Windows | Right after clicking the mark | Crop |
+| S17 | 4 | Logo menu | All rows: Sleep, Restart…, Shut Down…, Lock, Lock for real, Sign Out, Settings…, Back to Windows | Right after clicking the mark | Crop |
 | S18 | 4 | Dock | Running-app dots + one icon grown under the pointer | Mid-hover | Crop (strip) |
 | S19 | 4 | Dock menu | Open / Keep in Dock (or Remove) / Quit rows | Right after right-click on a running app | Crop |
 | S20 | 4 | Launcher | Full grid, no query | Right after opening | Full |
@@ -847,7 +896,7 @@ reinstall afterwards if you want the machine left with Glass Window in place.
 | S25 | 4 | Control panel | Dropped from the bar, all controls | Right after clicking the bar button | Crop |
 | S26 | 4 | Notifications | Glass banners top right | Right after a notification arrives | Crop |
 | S27 | 4 | Volume pop-up | Slider visible mid-change | Right after a volume key | Crop |
-| S28 | 4 | Settings window | All rows visible *[TBC:5a]* | Right after opening | Crop |
+| S28 | 4 | Settings window | All six rows — Name, Wallpaper, Live glass, Sign-in, Sign-in picture, Start with Windows — note line, Save / Apply and restart buttons | Right after opening | Crop |
 | S29 | 4 | Desktop | New wallpaper applied live, no restart | Right after saving a wallpaper change | Full |
 | S30 | 4 | Desktop | Wallpaper `dusk`, then `moss` (two shots; `aurora` = S09) | After each save | 2 × Full |
 | S31 | 4 | Desktop | Right-click menu open on empty desktop | Right after right-click | Crop |
@@ -862,10 +911,24 @@ reinstall afterwards if you want the machine left with Glass Window in place.
 
 ### Reconciliation notes for integration *[not owner-facing — delete before publishing]*
 
-- **[TBC:5a]** — the settings window (S28, the `name`/`wallpaper`/`live_glass`/`signin`
-  rows, Enter/Escape behaviour, the "Settings…" menu row, `--settings`): written from
-  `docs/stage-5-plan.md` §4. The real 5a UI may differ in layout and wording; reconcile
-  against the shipped window.
+- **[TBC:5a] — resolved against the shipped 5a** (`crates/core/src/settings.rs`,
+  `crates/shell/src/app.rs`, and the `--settings` line of `main.rs` HELP): the window
+  ships with **six** rows — the plan's five fields plus the **Start with Windows**
+  toggle — titled "Settings", with a note line and the **Save** / **Apply and restart**
+  buttons; the logo menu is now eight rows with **Settings…** between Sign Out and
+  Back to Windows (S17 spec updated to match); Enter saves, Escape and clicking away
+  close without saving, Space flips a toggle, Tab/arrows move with wrap; opening the
+  window never writes `config.toml` — saves go through `write_whole` (temp file +
+  atomic rename). Three deliberate 5a behaviours are documented as shipped, not
+  smoothed over: the **Start with Windows** row writes the HKCU Run value live through
+  the 5b autostart API (never part of the config draft, failure shows in the note
+  line, window stays up); **Apply and restart** saves then exits with the dedicated
+  code 3, and the guard counts that like any quick end — three inside the 60-second
+  healthy window and it gives up for good, taskbar back (tour + FAQ); and the
+  **Wallpaper** row stores a name or path while the painter only paints the three
+  `WALLPAPERS` gradients, a path painting the fallback until a picture-wallpaper
+  painter lands. `--settings` is in HELP; with no copy running it retries ~2 s and
+  exits 0. S28 spec updated to the shipped layout.
 - **[TBC:5b] — resolved against the shipped 5b** (`crates/shell/src/main.rs` HELP +
   CLI dispatch and `crates/shell/src/autostart.rs`): `--autostart on|off|status` and
   `--autologon status|off|set` are in `HELP`, and the guide now documents the real
@@ -874,8 +937,8 @@ reinstall afterwards if you want the machine left with Glass Window in place.
   `set` refuses non-elevated with exit 1 and writes nothing; `off` is idempotent —
   nothing configured exits 0, configured-but-not-elevated warns on stderr and still
   exits 0, configured-and-elevated clears the four values. The Start with Windows
-  toggle row did **not** ship with 5b: it belongs to the settings window (5a, still
-  being built), so the guide says so and points at `--autostart` meanwhile. The
+  toggle row did **not** ship with 5b: it belongs to the settings window, and shipped
+  with 5a (see the 5a note above); `--autostart` remains the terminal way in. The
   console wording (S06) matches `set_autologon` in `main.rs`: the plain-text +
   Authenticated Users warning, the Microsoft-account email note, the Sysinternals
   alternative, the account-name default, and the password typed twice with echo off.
