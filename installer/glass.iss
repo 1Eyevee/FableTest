@@ -271,14 +271,26 @@ begin
        with that variable in the environment). }
   DataDir := ExpandConstant('{localappdata}\{#MyDataDir}');
   Trace('H');
+  { bisect letters: S before the branch, Z in the silent path, Y after the env
+    read, N in the interactive path, M after the dialog }
+  RemoveEverything := False;
+  Trace('S');
   if WizardSilent then
-    RemoveEverything := GetEnv('GLASS_REMOVECONFIG') = '1'
+  begin
+    Trace('Z');
+    RemoveEverything := GetEnv('GLASS_REMOVECONFIG') = '1';
+    Trace('Y');
+  end
   else
+  begin
+    Trace('N');
     RemoveEverything :=
       (FileExists(DataDir + '\config.toml') or FileExists(DataDir + '\gate.cred')) and
       (MsgBox('Also remove your Glass Window settings and Glass password?' + #13#10 +
         'config.toml and gate.cred are kept by default, so a reinstall finds everything ' +
         'as you left it.', mbConfirmation, MB_YESNO) = IDYES);
+    Trace('M');
+  end;
   Trace('P');
   if RemoveEverything then
   begin
