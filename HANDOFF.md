@@ -292,6 +292,13 @@ restarts can hide a fast crash from the smoke test's process check, and make its
 notifications and the volume pop-up can take focus for a moment, so worst case is a stale banner until the next click;
 the switcher and control panel are exercised by hand, not by the smoke test.
 
+Why the smoke's quit checks retry (bounded, `Wait-Quit`): the quit ask is a posted message, and on a loaded runner
+it can queue behind bursts of heavy per-message work — the timer watch and the shell-notification handlers each
+re-enumerate every window, query DWM, open processes and read version info, and the smoke's own process launches
+trigger exactly such bursts. The note is deleted as the restore's last step, so a stalled copy looks like "still
+running with the note standing" — that was run 49's failure, analyzed to load, not a bug: no deadlocks, no
+cross-thread locks. The retries wait until the copy and its guard (same image name) are really gone.
+
 Known shortcuts in stage 4 so far: the gate is its own process, raised by the menu's **Lock**, by Win+L (which the
 hook swallows), by `--lock`, and by a real unlock of the Windows session; while its `gate.txt` marker stands and no
 gate lives, the desktop raises it again within a second, so a killed or crashed gate comes back by itself. It does
