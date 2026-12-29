@@ -49,6 +49,8 @@ pub enum Ev {
     Notify,
     /// The sign-in gate was asked for: the menu's Lock, Win+L, or `glass --lock`.
     Gate,
+    /// The settings window was asked for: the menu's Settings… or `glass --settings`.
+    Settings,
     /// The session was unlocked after a real lock; the gate covers it again.
     SessionUnlock,
     /// The volume of the default playback endpoint changed: the level, 0 to 100,
@@ -73,7 +75,7 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 10]> = const { Cell::new([0; 10]) };
+    static IDS: Cell<[u32; 11]> = const { Cell::new([0; 11]) };
 }
 
 /// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
@@ -118,7 +120,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab, volume, gate] =
+    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab, volume, gate, settings] =
         IDS.get();
     match m {
         WM_MOUSEMOVE => {
@@ -173,6 +175,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == controls && controls != 0 => push(Ev::Controls),
         _ if m == notify && notify != 0 => push(Ev::Notify),
         _ if m == gate && gate != 0 => push(Ev::Gate),
+        _ if m == settings && settings != 0 => push(Ev::Settings),
         _ if m == volume && volume != 0 => push(Ev::Volume(w.0 as u8, l.0 != 0)),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
@@ -204,6 +207,9 @@ fn notify_message() -> u32 {
 fn gate_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassWindowGate")) }
 }
+fn settings_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassWindowOpenSettings")) }
+}
 fn volume_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassWindowVolume")) }
 }
@@ -222,6 +228,7 @@ pub fn register() -> Result<()> {
             alttab_message(),
             volume_message(),
             gate_message(),
+            settings_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -432,6 +439,10 @@ pub fn ask_notify() -> bool {
 /// Ask the running copy to raise the sign-in gate.
 pub fn ask_gate() -> bool {
     notify(gate_message())
+}
+/// Ask the running copy to open the settings window.
+pub fn ask_settings() -> bool {
+    notify(settings_message())
 }
 /// Whether the desktop's host window is up. The gate watches this: when the
 /// desktop is gone for good — the hatch, a quit, or a guard that gave up — the
