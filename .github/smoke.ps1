@@ -1,8 +1,10 @@
 # Runs Glass Window on a throwaway Windows machine: starts it in place of the taskbar, photographs
 # the screen, asks it to leave, and checks that the taskbar is given back.
 # It changes the desktop it runs on, so it is meant for the machines of GitHub only.
-# Usage: smoke.ps1 <glass.exe> <folder for the pictures>
-param([string]$exe, [string]$out)
+# Usage: smoke.ps1 <glass.exe> <folder for the pictures> [<installer setup exe>]
+# When a built installer is present (passed, or the default installer\glass-setup.exe),
+# the installer and uninstaller checks of plan §8 run after the app checks.
+param([string]$exe, [string]$out, [string]$setup)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -97,3 +99,111 @@ if (Test-Path "$home_/gate.txt") { throw 'The gate left its marker behind' }
 $lock = Start-Process $exe '--lock' -Wait -PassThru
 if ($lock.ExitCode -ne 0) { throw 'The lock ask did not end cleanly with no copy running' }
 if (Test-Path "$home_/gate.txt") { throw 'The lock ask left a marker behind with no copy running' }
+
+# ---- The installer and the uninstaller (plan §7/§8) ----
+# The setup exe comes from the job's compile step (ci.yml); without one there is
+# nothing to check, so the section is skipped. Every wait below is bounded (§8.1):
+# a hung process fails the run, never hangs it.
+$root = Split-Path $PSScriptRoot -Parent
+if (-not $setup) { $setup = Join-Path $root 'installer\glass-setup.exe' }
+if (-not (Test-Path $setup)) {
+    Write-Host 'No installer built; the installer checks are skipped.'
+    return
+}
+$setup = (Resolve-Path $setup).Path
+
+function Wait-Exit($p, [int]$ms, [string]$what) {
+    if (-not $p.WaitForExit($ms)) {
+        try { $p.Kill() } catch { }
+        throw "hung: $what did not exit within ${ms}ms"
+    }
+    $p.WaitForExit()
+    return $p.ExitCode
+}
+
+$appDir = Join-Path $env:LOCALAPPDATA 'Programs\GlassWindow'
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$lnkName = 'Glass Window.lnk'
+# The Start Menu group lives under the user when the install is per-user and under
+# the common folder when it ran elevated; either is a shortcut the install placed.
+$startMenus = @(
+    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Glass Window\$lnkName"),
+    (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Glass Window\$lnkName")
+)
+$deskLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) $lnkName
+# Inno writes the entry under HKCU when the install ran without elevation and under
+# HKLM when it ran elevated, so both hives are probed.
+$uninstallKeys = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GlassWindow_is1',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\GlassWindow_is1',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GlassWindow_is1'
+)
+
+# The silent install (§8.2): no wizard, and it skips the auto sign-in task entirely.
+$p = Start-Process $setup -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+$code = Wait-Exit $p 180000 'the silent install'
+if ($code -ne 0) { throw "the silent install exited with $code" }
+
+# What the install left behind: the files, the shortcuts, the Run value, the entry.
+if (-not (Test-Path "$appDir\glass.exe")) { throw 'the installed glass.exe is missing' }
+if (-not ($startMenus | Where-Object { Test-Path $_ })) { throw 'the Start Menu shortcut is missing' }
+if (-not (Test-Path $deskLnk)) { throw 'the desktop shortcut is missing' }
+$run = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow
+if (-not $run) { throw 'the Run value is missing' }
+if ($run -notlike '*glass.exe') { throw "the Run value does not point at glass.exe: $run" }
+$uninstall = $null
+foreach ($k in $uninstallKeys) {
+    $s = (Get-ItemProperty $k -ErrorAction SilentlyContinue).UninstallString
+    if ($s) { $uninstall = $s; break }
+}
+if (-not $uninstall) { throw 'no uninstall entry found' }
+# The silent install must not set auto sign-in (§6.2): the Winlogon switch stays absent.
+if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue).AutoAdminLogon) {
+    throw 'the silent install set auto sign-in'
+}
+
+# The installed copy runs like the one above: up, no crash, the taskbar hidden, and
+# it leaves cleanly on --quit.
+$installed = "$appDir\glass.exe"
+Start-Process $installed
+Start-Sleep 8
+if (Test-Path $crash) { throw (Get-Content -Raw $crash) }
+if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'the installed Glass Window is not running' }
+if (-not (Test-Path $note)) { throw 'the installed copy did not hide the taskbar' }
+$code = Wait-Exit (Start-Process $installed '--quit' -PassThru) 120000 'the installed copy on --quit'
+if ($code -ne 0) { throw "the installed copy did not quit cleanly (exit $code)" }
+Start-Sleep 2
+if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'the installed Glass Window is still running after --quit' }
+if (Test-Path $note) { throw 'the installed copy did not give the taskbar back' }
+
+# Plant the owner's files, then uninstall: the default policy keeps config.toml and
+# gate.cred (§6.3, the owner's decision) and removes the transient note with the rest.
+$cfg = Join-Path $home_ 'config.toml'
+$cred = Join-Path $home_ 'gate.cred'
+'# ci-sentinel' | Set-Content $cfg
+'ci-sentinel' | Set-Content $cred
+'ci' | Set-Content $note
+
+$uninsExe = $uninstall.Trim('"').Trim()
+$p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+$code = Wait-Exit $p 180000 'the silent uninstall'
+if ($code -ne 0) { throw "the silent uninstall exited with $code" }
+
+# After the uninstall: the Run value, the shortcuts, the note, the entry and the
+# program folder are gone; config.toml and gate.cred are kept; no glass is running.
+if ((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow) { throw 'the Run value survived the uninstall' }
+if ($startMenus | Where-Object { Test-Path $_ }) { throw 'a Start Menu shortcut survived the uninstall' }
+if (Test-Path $deskLnk) { throw 'the desktop shortcut survived the uninstall' }
+if (Test-Path $note) { throw 'taskbar.txt survived the uninstall' }
+if (-not (Test-Path $cfg)) { throw 'the uninstall removed config.toml; the default policy keeps it' }
+if (-not ((Get-Content -Raw $cfg) -match 'ci-sentinel')) { throw 'the uninstall rewrote config.toml' }
+if (-not (Test-Path $cred)) { throw 'the uninstall removed gate.cred; the default policy keeps it' }
+if (Test-Path $appDir) { throw 'the program folder survived the uninstall' }
+if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'a glass process survived the uninstall' }
+foreach ($k in $uninstallKeys) {
+    if ((Get-ItemProperty $k -ErrorAction SilentlyContinue).UninstallString) { throw "the uninstall entry survived in $k" }
+}
+
+# Leave the runner as it was (§8.1): nothing of the install is left behind.
+Remove-Item $home_ -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force -ErrorAction SilentlyContinue }
