@@ -57,6 +57,9 @@ $code = $null
 try {
     # Clearing any stale trace first keeps the dump honest, as in smoke.ps1.
     Remove-Item $trace -ErrorAction SilentlyContinue
+    # glass.iss keeps the config and skips the question only when GLASS_UNATTENDED is
+    # set, so the probe sets it here - the uninstaller inherits it from this process.
+    $env:GLASS_UNATTENDED = '1'
     $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
     $code = Wait-Exit $p 180000 'the silent uninstall'
 } finally {
