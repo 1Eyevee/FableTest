@@ -42,6 +42,17 @@ function Wait-Quit([string]$exe, [int]$ms, [string]$what) {
     return $false
 }
 
+# The four auto sign-in values as "name=value" lines, in a fixed order, or
+# "name=absent" — the runner's own Winlogon state before and after the install,
+# so the install's effect is what gets judged, not the image's quirks.
+function WinlogonState {
+    $w = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue
+    @('AutoAdminLogon', 'DefaultUserName', 'DefaultPassword', 'DefaultDomainName') | ForEach-Object {
+        $p = $w.PSObject.Properties[$_]
+        if ($p) { "$_=$($p.Value)" } else { "$_=absent" }
+    }
+}
+
 $home_ = Join-Path $env:LOCALAPPDATA 'GlassWindow'
 New-Item -ItemType Directory -Force $home_ | Out-Null
 # These machines have no graphics card, and without one Windows shows black where live glass would be.
@@ -195,6 +206,7 @@ $uninstallKeys = @(
 )
 
 # The silent install (§8.2): no wizard, and it skips the auto sign-in task entirely.
+$wlBefore = WinlogonState
 $p = Start-Process $setup -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
 $code = Wait-Exit $p 180000 'the silent install'
 if ($code -ne 0) { throw "the silent install exited with $code" }
@@ -217,11 +229,14 @@ foreach ($k in $uninstallKeys) {
     if ($s) { $uninstall = $s; break }
 }
 if (-not $uninstall) { throw 'no uninstall entry found' }
-# The silent install must not set auto sign-in (§6.2): the Winlogon switch stays absent.
-$winlogon = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue
-foreach ($v in 'AutoAdminLogon', 'DefaultPassword') {
-    if ($winlogon -and $winlogon.PSObject.Properties[$v]) { throw "auto sign-in is configured on the runner: $v is present" }
-}
+# The silent install must not set auto sign-in (§6.2): the Winlogon values the
+# runner came with must stand exactly as they came. A quiet install writes none
+# of the four, whatever the image already kept — AutoAdminLogon = 0 is the
+# disabled state Windows itself leaves behind, and the runner's own state is
+# the runner's, not the install's doing.
+$wlAfter = WinlogonState
+$wlDiff = Compare-Object $wlBefore $wlAfter
+if ($wlDiff) { throw "the silent install changed the Winlogon auto sign-in values: $($wlDiff | Out-String)" }
 
 # The installed copy runs like the one above: up, no crash, the taskbar hidden, and
 # it leaves cleanly on --quit.
