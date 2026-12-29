@@ -1,6 +1,6 @@
 # Glass Window: handoff
 
-Last updated 2026-12-29, stage 4 complete and stage 5 under way. This file is enough to continue the work without any other context.
+Last updated 2026-12-29, stage 5 merged on `stage-5-installer` and the owner guide drafted. This file is enough to continue the work without any other context.
 
 ## The goal
 
@@ -17,10 +17,11 @@ The owner said on 2026-12-28, in capitals: do not run anything on their PC, do n
 anything there. Build in the cloud only. Test only on GitHub's Windows machines. The owner installs and runs the finished
 program themselves, when they choose to. Do not ask to connect to the PC.
 
-**Owner update:** the owner cannot live-test yet — all build work runs first (stage 5, the stage-6 guide draft, and the
-recorded fast-follows). When everything is done, the owner will plug the agent in with full access to the PC for the
-live tests, screenshots and any fixes. Until that plug-in happens, this hard limit stays fully in force: nothing is
-installed, run, or changed on the owner's machine.
+**Owner update:** the owner cannot live-test yet — stage 5 is merged, the guide is drafted, and the
+fast-follows have landed except the gate strike counter; the guide's reconciliation pass and the merges
+are what is left. When everything is done, the owner will plug the agent in with full access to the PC
+for the live tests, screenshots and any fixes. Until that plug-in happens, this hard limit stays fully
+in force: nothing is installed, run, or changed on the owner's machine.
 
 ## Decisions the owner made
 
@@ -37,7 +38,7 @@ installed, run, or changed on the owner's machine.
 | Lock (2026-12-29) | The menu's **Lock** shows the glass gate. A separate **Lock for real** item calls the Windows lock screen (`LockWorkStation`). |
 | Product name | **Glass Window** — confirmed by the owner; code, docs and later the shortcuts and installer all carry it. |
 | Licence | MIT — confirmed by the owner (it had been a placeholder). |
-| Stage 5 install | Per-user install to `{localappdata}\Programs\GlassWindow` via Inno Setup 6; uninstall keeps `config.toml` and `gate.cred` by default with a "remove everything" checkbox; the auto sign-in password is typed by the owner at install time. |
+| Stage 5 install | Per-user install to `{localappdata}\Programs\GlassWindow` via Inno Setup 6; uninstall keeps `config.toml` and `gate.cred` by default, with a yes/no "remove everything" dialog when interactive (Inno 6 has no checkbox for it) and `/REMOVECONFIG` when silent; the auto sign-in task is offered only on an elevated install and starts unchecked, its password typed by the owner at install time. |
 
 The stage 4 plan is `docs/stage-4-signin-plan.md`; the stage 5 plan is `docs/stage-5-plan.md`.
 **Settled:** the name (Glass Window) and the licence (MIT), plus the stage 5 install decisions in the table above.
@@ -72,7 +73,9 @@ Safety rules, which are part of the design:
 
 - Ctrl+Alt+Shift+W brings the Windows taskbar and desktop back at once.
 - A second small process (the guard) watches the first. If the main one crashes or is killed, the guard puts the taskbar
-  back and starts it again. Three quick crashes in a row and it stays off.
+  back and starts it again. Three quick crashes in a row and it stays off. The copy it starts again retries the
+  single-instance mutex up to 20 times at 100 ms, so a race with the dying copy no longer spends the restart for
+  nothing; the strike counting is unchanged.
 - No system file is replaced. Nothing is injected into other programs.
 - The Windows key is watched by a low-level hook on a thread of its own: a tap alone opens search, Win+L alone shows the
   Glass gate, but the key held with another one (Win+E, and the rest) stays Windows', and the hook never slows a key down.
@@ -86,12 +89,13 @@ Safety rules, which are part of the design:
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
 | 4 | Sign-in screen and lock | **Built and smoke-tested on GitHub's Windows machine** (run 41, commit `e75c08d`): 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration + the hatch watch). The gate itself awaits the owner's first live test. Pull request 4, waiting for the owner to merge. |
-| 5 | Settings window, installer, uninstaller, start with Windows | **Under way**: planned in `docs/stage-5-plan.md`; the owner answered every open question (name, licence, install location, uninstall behaviour); 5a, 5b and 5c are building in parallel worktrees. |
-| 6 | Guide with pictures | Not started |
+| 5 | Settings window, installer, uninstaller, start with Windows | **Merged on `stage-5-installer`**: 5a (settings window), 5b (start with Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks), 4e (credential hardening), plus the fast-follows (guard-restart mutex retry, autostart hardening, the reviewer-fix batch). Pull request 5 is open against `main`; CI is running on it. |
+| 6 | Guide with pictures | **Drafted**: `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes, appendix checklist. A reconciliation pass for the 5a tags is in flight. |
 
 ## What exists now
 
-A Rust workspace. One program, `glass.exe`, no installer yet.
+A Rust workspace and an installer. One program, `glass.exe`, and `glass-setup.exe`, which CI
+compiles from `installer/glass.iss` with Inno Setup 6.
 
 ```
 crates/core    everything decided without asking Windows; unit-tested, runs on any system
@@ -101,13 +105,18 @@ crates/core    everything decided without asking Windows; unit-tested, runs on a
   guard.rs     the guard's rule: when to restart after a crash
   launcher.rs  the launcher grid: where each icon stands; which apps a query keeps
   search.rs    search: how well a name matches; a safe parser for sums
+  settings.rs  the settings window's rows: which fields it shows, and which edit
+               applies live vs needs the program to run again
   signin.rs    the gate: its state machine (tries, cooldown), its layout, the masked field
   taskbar.rs   the note written before the taskbar is hidden
   time.rs      the menu bar clock
 crates/shell   the Windows program
   main.rs      options, single instance, the guard process, crash file
-  auth.rs      the Glass password: a salted PBKDF2-SHA256 hash in gate.cred, checked
-               with a constant-time compare; the account name and picture for the gate
+  auth.rs      the Glass password: a salted PBKDF2-SHA256 hash (600 000 rounds) in
+               gate.cred, written atomically, checked with a constant-time compare;
+               the account name and picture for the gate
+  autostart.rs start with Windows (the Run key) and auto sign-in (the Winlogon keys);
+               the contracts behind --autostart and --autologon
   app.rs       the bar, the dock, the desktop, the launcher, the search field, the control
                panel, the app switcher, the notifications, and the loop that ties them together
   desktop.rs   the desktop files, the painted wallpapers, and putting the real desktop below us
@@ -121,10 +130,16 @@ crates/shell   the Windows program
                Alt+Tab hooks; the session watch; the volume watch
   apps.rs      open windows, program names, icons, activate, launch, the Start Menu's apps
   taskbar.rs   hide and restore the taskbar; reserved strips (app bars)
-.github/workflows/ci.yml   format, lint, tests, release build, then smoke.ps1
+installer/glass.iss   the Inno Setup 6 script: per-user install, shortcuts, Run value,
+                      the auto sign-in task, the uninstall order, keep-or-wipe config
+installer/LICENSE.txt MIT text the wizard shows and copies; the repo root carries a copy
+.github/workflows/ci.yml   format, lint, tests, release build, compile the installer
+                           with iscc, upload glass-window and glass-setup, then smoke.ps1
 .github/smoke.ps1          runs glass.exe on GitHub's Windows machine, takes screenshots
                            (before, desktop, search, winkey, launcher, after), checks the
-                           taskbar comes back, checks the guard restarts it
+                           taskbar comes back, checks the guard restarts it, and — with an
+                           installer present — runs the bounded install, run and uninstall
+                           checks of stage 5d
 ```
 
 How it works, in short:
@@ -145,15 +160,104 @@ How it works, in short:
   registered message, which becomes an event like any other.
 - The taskbar is hidden by setting it to auto-hide and hiding its windows. `%LOCALAPPDATA%\GlassWindow\taskbar.txt`
   exists exactly while it is hidden. The bar and the dock reserve their strips as ordinary app bars.
-- Files: `%LOCALAPPDATA%\GlassWindow\config.toml` (settings), `taskbar.txt`, `crash.txt` (last crash).
+- Files: `%LOCALAPPDATA%\GlassWindow\config.toml` (settings, saved atomically: written to
+  `config.toml.tmp`, then renamed over the real one), `gate.cred` (the Glass password hash),
+  and the transient files `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`.
+
+## The settings window (stage 5a)
+
+`--settings` asks the running copy to open it; with no copy running it retries the ask for
+about two seconds and then exits 0. The logo menu carries a Settings row too. The window
+shows six rows, in this order:
+
+| Row | Control | How a change applies |
+|---|---|---|
+| Name | text | live — the menu bar shows the new name at once |
+| Wallpaper | text | live — a painted name (`aurora`, `dusk`, `moss`) or a picture path |
+| Live glass | toggle | **restart** — it is read once, when the windows are built |
+| Sign-in | toggle | live — the gate re-reads the config when it is raised |
+| Sign-in picture | text | live — the gate shows the new picture |
+| Start with Windows | toggle | live — the Run key is read and written on the spot |
+
+Opening the window never writes `config.toml`. **Save** writes it atomically (to
+`config.toml.tmp`, then renamed over the real one); the live rows take effect at once.
+**Apply and restart** saves and then exits the program with code 3; the guard sees a code
+other than 0, restores the taskbar and starts the copy again. One thing to know: a restart
+inside 60 seconds of a healthy start counts as a quick crash, so three quick "Apply and
+restart" clicks in a row make the guard give up for good, with the taskbar back. The dock's
+pins, icon size and magnification are not rows here — right-click on the dock manages them.
+
+## Start with Windows and auto sign-in (stage 5b)
+
+Two mechanisms, two questions. **Start with Windows** is the HKCU Run value `GlassWindow`
+(the exe path, quoted when the path has a space in it): per user, no elevation, ever.
+**Auto sign-in** is Windows' own: the four Winlogon values under HKLM, exactly as KB 324737
+documents them, written only from the owner's own typing at an elevated console. The
+password is never an argument, never in a file, and never logged or read back.
+
+`--autostart on|off|status` — sets or removes the Run value; `status` prints the state and
+exits 0 on, 1 off. It never elevates.
+
+`--autologon status|off|set`:
+
+- `status` prints the state and exits 0 when set, 1 when not. It never reads the password.
+- `set` refuses a non-elevated prompt with exit 1 and writes nothing. Elevated, it warns
+  that auto sign-in stores the Windows password in the registry in plain text and the key
+  can be read remotely by the Authenticated Users group (the KB-grade warning), notes that
+  a Microsoft account's name is usually the full email address, asks for the name with the
+  current Windows name as the default, then the password twice with the echo off, and
+  writes `AutoAdminLogon` last.
+- `off` is idempotent. Nothing configured: exit 0 saying so. Configured but not elevated:
+  a warning on stderr and exit 0, the values kept. Configured and elevated: it deletes all
+  four Winlogon values. An unknown word prints the usage and exits 2.
+
+The installer offers the auto sign-in task only on an elevated install, and the task starts
+unchecked. The marker that triggers the post-install console is task-gated, so a plain
+install never launches it.
+
+## The installer and the uninstaller (stage 5c)
+
+`installer/glass.iss`, Inno Setup 6. Per-user install to `{localappdata}\Programs\GlassWindow`,
+Start Menu and desktop shortcuts named "Glass Window", the Run value written quoted. The
+auto sign-in task (above) is offered only when the install is elevated. `installer/README-installer.md`
+documents the contract and the audit fixes.
+
+Uninstall runs in one fixed order, before any file is deleted:
+
+1. `glass.exe --quit` (bounded), then wait up to 15 seconds for the process to end;
+2. still alive: `taskkill /F /IM glass.exe` — the guard dies with it — then a 5-second
+   confirmation wait;
+3. still alive: a loud warning, and the uninstall proceeds only with that warning;
+4. `--restore` (the taskbar back);
+5. `--autologon off`;
+6. a probe of HKLM Winlogon for a leftover `DefaultPassword`, with a loud warning if auto
+   sign-in survived a non-elevated uninstall;
+7. keep-or-wipe `config.toml` and `gate.cred`: a yes/no dialog when interactive, wiped only
+   with `/REMOVECONFIG` when silent. Both files are **kept by default** — the owner's decision.
+
+The transient files (`taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`) are always
+removed.
+
+## The Glass password (stage 4e hardening)
+
+Writes to `gate.cred` are atomic (temp file, then rename). A file that is there but could
+not be read is now told apart from one that is absent: a corrupt file starts Setup with the
+note "the stored Glass password could not be read — choose a new one". PBKDF2 rounds are
+now 600 000, and a file made with the old count still verifies — its own count is stored in
+the file. Escape, the hatch and the Setup recovery are unchanged.
+
+**Critical, for the owner to know:** the CNG provider was opened without the HMAC flag, so
+`derive()` never worked — the gate password path was dead on every machine until this fix.
+The owner's first live test will exercise it for real.
 
 ## What is tested and what is not
 
 | | |
 |---|---|
-| Core logic (14 unit tests) | Passes on GitHub's machines: `cargo test --workspace`. The new ones cover the desktop order and layout, the launcher grid and filtering, the search ranking, and the sum parser. |
+| Unit tests (29 in core, 37 in shell) | Passes on GitHub's machines: `cargo test --workspace`. They cover the desktop order and layout, the launcher grid and filtering, the search ranking, the sum parser, the settings row model, the guard's strike rule, the credential file's corrupt-versus-absent note, and the single-instance wait. |
 | Whole workspace compiles for Windows | CI: `cargo clippy --workspace --all-targets` with `-Dwarnings` must stay clean. |
-| Running on Windows | Stages 1–3 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
+| Running on Windows | Stages 1–4 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
+| The installer (5d) | CI compiles `installer/glass.iss` with iscc (choco fallback), checks its exit code, and uploads a `glass-setup` artifact beside `glass-window`. `smoke.ps1` then runs a bounded installer section: silent install, the installed copy runs and quits, the Run key and shortcuts are there, auto sign-in is absent, silent uninstall keeps `config.toml` and `gate.cred`, and the runner is cleaned. It probes `AutoAdminLogon` and `DefaultPassword`. The smoke seeds `signin.enabled = false` from the very first config write: the 5b gate marker would otherwise cover the photo pass and outlive `--quit`. |
 | Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. Only the owner can look at it, on their own PC, when they choose to run it. |
 
 ![Stage 1 on GitHub's Windows machine](docs/images/stage-1-ci.png)
@@ -203,6 +307,15 @@ closed) and says so. Waking from sleep re-covers the session only when the wake 
 unlock. The account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
 `User Account Pictures`, newest wins.
 
+Known shortcuts in stage 5 so far: the gate's password path was dead on every machine until
+the 4e HMAC fix, so `derive()` has never run on a real machine — the owner's first live test
+exercises it for real. Auto sign-in has never been through a real reboot, and CI cannot:
+the interactive paths (the auto sign-in console, the yes/no remove-everything dialog) are
+owner-checked only. Which `DefaultUserName` a Microsoft account accepts — the full email or
+the short name — is unconfirmed; the owner must say. The settings window's rows are fixed
+(dock management stays on the dock), and a quick "Apply and restart" inside 60 seconds of a
+start counts as a crash to the guard.
+
 ## Build and run
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
@@ -217,7 +330,11 @@ target\release\glass.exe --search    opens the search field of the running copy
 target\release\glass.exe --launcher  opens the launcher of the running copy
 target\release\glass.exe --lock      shows the sign-in gate over the running copy
 target\release\glass.exe --gate      raises the sign-in gate as its own window
+target\release\glass.exe --settings  opens the settings window of the running copy
 target\release\glass.exe --set-credential  asks for a new Glass password, typed twice
+target\release\glass.exe --autostart on|off|status  start glass with Windows (status: 0 = on)
+target\release\glass.exe --autologon status|off|set  auto sign-in; off and set need elevation;
+                                                     Microsoft account: the email is the name
 ```
 
 The Windows key opens search; Win+L shows the gate. Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
@@ -231,22 +348,29 @@ cargo fmt --all --check
 
 ## Next steps, in order
 
-1. Stage 5 is being built on branch `stage-5-installer` — milestones 5a (settings window), 5b (start with
-   Windows + auto sign-in), 5c (installer, landed), 5d (CI checks) and 4e (credential hardening), each in its
-   own worktree; the parent integrates, runs the gauntlet and pushes.
-2. Stage 6 guide: draft the structure and text with placeholder images first. Runners can capture windows
+1. Stage 5 is merged on `stage-5-installer` — every milestone is in: 5a (settings window), 5b (start with
+   Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks),
+   4e (credential hardening), plus the fast-follows (the guard-restart mutex retry, the autostart
+   hardening, and the reviewer-fix batch). Pull request 5 is open against `main`; CI is running on it.
+2. Stage 6 guide: the draft is at `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes,
+   appendix checklist; a reconciliation pass for the 5a tags is in flight. Runners can capture windows
    (stage 3's `pictures` artifact proves it) but have no real GPU blur, so the finished guide uses pictures
    from the owner's PC.
-3. Owner-access phase, after all build work: live-test everything — gate, lock, auto sign-in at boot, installer
-   and uninstaller, live glass — fix what is found, take the screenshots, re-run the drill.
+3. Owner-access phase, after all build work: live-test everything CI could not — the gate's password path
+   (it was dead on every machine until the 4e HMAC fix; the owner's first live test exercises it for real),
+   Win+L gate, Escape, the hatch, the cooldowns, live blur, auto sign-in at first boot, the installer and
+   uninstaller drill, and the settings window. The owner must also confirm which `DefaultUserName` their
+   Microsoft account accepts — the full email or the short name. Fix what is found, take the screenshots,
+   re-run the drill.
 4. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2,
-   then 3, then 4, then 5. Fast-follows recorded by the audits (the guard-restart mutex race, the gate
-   strike counter) land right after the stage-5 integration, before the access phase.
+   then 3, then 4, then 5. Of the fast-follows the audits recorded, the guard-restart mutex race has
+   landed; the gate strike counter is still open.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The
    guide uses pictures from the owner's PC, captured during the access phase.
 
 ## Licence
 
 `Cargo.toml` says MIT, and the owner has since confirmed it — the licence is MIT. The canonical text lives at
-`installer/LICENSE.txt` (the installer wizard shows it); a copy goes to the repo root at integration so GitHub
-displays it.
+`installer/LICENSE.txt` (the installer wizard shows it); the repo root carries the same copy, so GitHub
+displays it. The copyright line still reads "Glass Window contributors" — a placeholder the owner should
+confirm.
