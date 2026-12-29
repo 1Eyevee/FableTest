@@ -386,7 +386,9 @@ cargo fmt --all --check
    Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks),
    4e (credential hardening), plus the fast-follows (the guard-restart mutex retry, the autostart
    hardening, the reviewer-fix batch, the bounded smoke waits, and the gate strike counter).
-   Pull request 5 is open against `main`; CI is running on it.
+   Pull request 5 is open against `main`; CI is green on it — run 61: 75 tests, installer
+   compile, and the bounded smoke with the full install-uninstall drill, including the
+   residue clean of the uninstaller's self-delete.
 2. Stage 6 guide: the draft is at `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes,
    appendix checklist; the reconciliation pass is merged and every tag was checked against the
    shipped code. Runners can capture windows
