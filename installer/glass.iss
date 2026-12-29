@@ -118,13 +118,10 @@ begin
   Result := IsAdminInstallMode;
 end;
 
-{ The uninstaller learns about /REMOVECONFIG from the command tail: GetCmdTail,
-  Pos and UpperCase are documented Inno and Pascal pieces. The first try used a
-  parameter loop with a case-insensitive compare that is not an Inno identifier. }
-function HasUninstallParam(const Name: string): Boolean;
-begin
-  Result := Pos(UpperCase(Name), UpperCase(GetCmdTail)) > 0;
-end;
+{ The silent wipe signal is an environment variable, not a command parameter:
+  GetEnv is plain documented Inno and cannot touch the command line at all. The
+  first silent design read the tail through GetCmdTail; run 55's trace showed the
+  uninstaller dying right there, so the read is gone for good. }
 
 { F10: true while ANY glass.exe process runs — main and the guard share the image
   name, and a surviving guard would restart glass mid-uninstall. Probed via
@@ -269,17 +266,20 @@ begin
   { 6. §6.3 step 5: keep config.toml + gate.cred by default; "remove everything" on
        request. Interactive: yes/no question (Inno 6 cannot put a checkbox on its
        standard uninstall confirmation — this dialog is the v1 substitute).
-       Silent: keeps by default; wipes only when the caller passes /REMOVECONFIG
-       (5d's second pass: UninstallString + /SILENT /REMOVECONFIG). }
+       Silent: keeps by default; wipes only when the caller sets the environment
+       variable GLASS_REMOVECONFIG=1 (5d's second pass: UninstallString + /SILENT
+       with that variable in the environment). }
   DataDir := ExpandConstant('{localappdata}\{#MyDataDir}');
+  Trace('H');
   if WizardSilent then
-    RemoveEverything := HasUninstallParam('/REMOVECONFIG')
+    RemoveEverything := GetEnv('GLASS_REMOVECONFIG') = '1'
   else
     RemoveEverything :=
       (FileExists(DataDir + '\config.toml') or FileExists(DataDir + '\gate.cred')) and
       (MsgBox('Also remove your Glass Window settings and Glass password?' + #13#10 +
         'config.toml and gate.cred are kept by default, so a reinstall finds everything ' +
         'as you left it.', mbConfirmation, MB_YESNO) = IDYES);
+  Trace('P');
   if RemoveEverything then
   begin
     if FileExists(DataDir + '\config.toml') then

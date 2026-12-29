@@ -721,7 +721,7 @@ remove everything?** Answer *yes* to keep (the default behaviour); *no* to wipe 
 and `gate.cred` as well. (In version 1 this is a yes/no question at uninstall time rather
 than a checkbox in the wizard — Inno Setup cannot add a checkbox to its standard
 confirmation; the choice is the same.) If you uninstall from a script silently, the switch
-for wiping is `/REMOVECONFIG`.
+for wiping is the `GLASS_REMOVECONFIG=1` environment variable.
 
 > **📷 S35 · the uninstall wizard** — *Screen: the uninstaller wizard. State: the first
 > page, with the Glass Window name and the uninstall/modify choice. Moment: right after

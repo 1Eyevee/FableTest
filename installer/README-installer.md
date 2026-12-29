@@ -28,7 +28,7 @@ No existing repo file was modified. Build (CI, repo root, after release build):
 | Optional elevated auto sign-in step | `[Tasks] autologon` (`Check: AutoLogonTaskAllowed` → `IsAdminInstallMode`: elevated only) + marker `[Registry]` value + `[Code] RunAutoLogonWizard` at `ssPostInstall` | Launches `cmd /c start "" /wait "{app}\glass.exe" --autologon set` so the owner types account name + password twice in a visible console via 5b's `secret()` (echo off). Exit code captured; non-zero → clear `MsgBox` (F11). Silent installs skip: task unchecked by default, marker absent, and `[Code]` refuses when `WizardSilent`. Password never touches the script, arguments, or logs. |
 | KB-grade auto sign-in warning (F3) | `[Tasks]` description | States: plaintext `DefaultPassword` in HKLM Winlogon, **remotely readable by the Authenticated Users group**; names **Sysinternals Autologon** (LSA secret) as the safer alternative; offers skip-and-run-later. |
 | Uninstall order (§6.3) + F10 robustness | `[Code] CurUninstallStepChanged(usUninstall)` — see F10 below; Run value + shortcuts by Inno's undo | All glass.exe steps run before any file deletion, in one place, so the order is exactly as audited. |
-| Keep `config.toml` + `gate.cred` by default; "remove everything" option | Same `[Code]` step: interactive yes/no dialog; silent wipes only with `/REMOVECONFIG` | **Deviation, flagged:** Inno 6 cannot add a checkbox to its standard uninstall confirmation without custom-page `[Code]`; the dialog is the v1 substitute. |
+| Keep `config.toml` + `gate.cred` by default; "remove everything" option | Same `[Code]` step: interactive yes/no dialog; silent wipes only with the `GLASS_REMOVECONFIG=1` environment variable | **Deviation, flagged:** Inno 6 cannot add a checkbox to its standard uninstall confirmation without custom-page `[Code]`; the dialog is the v1 substitute. |
 | Always remove transient files | `[UninstallDelete]` `Type: files`: `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt` under `{localappdata}\GlassWindow` | Unconditional; missing files skipped. |
 | Licence: MIT, shown/copied | `LicenseFile=LICENSE.txt` + `[Files]` copy to `{app}` | Repo root has no LICENSE file; this is a new file under `installer/`. Parent may prefer it at the repo root at merge — then `LicenseFile=..\LICENSE.txt`. |
 
@@ -183,7 +183,7 @@ Steps (mirrors §8.2's installer section):
      taskbar), then uninstall — assert the taskbar is back afterwards and no glass
      process survives. This exercises the quit→wait→kill→restore chain for real.
 6. **Second pass — remove everything:** reinstall silently, then UninstallString +
-   `/SILENT /SUPPRESSMSGBOXES /REMOVECONFIG` (the `[Code]` silent wipe switch), bounded
+   `/SILENT /SUPPRESSMSGBOXES` with `GLASS_REMOVECONFIG=1` in the environment (the `[Code]` silent wipe switch), bounded
    as in step 5. Assert `config.toml` and `gate.cred` gone, transient files gone.
 7. **Cleanup — machine as it started:** remove leftovers under
    `$env:LOCALAPPDATA\GlassWindow` and `$env:LOCALAPPDATA\Programs\GlassWindow`; assert
@@ -191,7 +191,7 @@ Steps (mirrors §8.2's installer section):
 
 **Not CI-checkable (§8.3 → HANDOFF):** real reboot into auto sign-in; Microsoft-account
 `DefaultUserName` form; live blur; UAC/SmartScreen; the interactive yes/no
-"remove everything" dialog (CI uses `/REMOVECONFIG`); **and per F11: the auto sign-in
+"remove everything" dialog (CI uses the `GLASS_REMOVECONFIG=1` environment variable); **and per F11: the auto sign-in
 wizard console path** — CI's piped-stdin test runs inside a console the test controls,
 so the wizard's `start /wait` console, the visible typing exchange, and the failure
 MsgBox are owner-checked only.
@@ -207,7 +207,7 @@ MsgBox are owner-checked only.
    when elevated; 5d probes both), or force per-user another way? §6.2's admin+dialog
    choice is implemented as written; Inno 6 offers no direct way to force HKCU.
 4. **"Remove everything" as yes/no dialog instead of §6.3's checkbox** — accepted for
-   v1 (Inno 6 limitation)? Silent path is `/REMOVECONFIG` (5d step 6).
+   v1 (Inno 6 limitation)? Silent path is the `GLASS_REMOVECONFIG=1` environment variable (5d step 6).
 5. **5b suggestion:** make `--autologon off` exit 0 when nothing is set even without
    admin (idempotent undo). The installer already ignores its exit code (F10 step 6),
    so this is polish, not a blocker.

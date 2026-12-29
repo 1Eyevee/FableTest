@@ -37,7 +37,7 @@ in force: nothing is installed, run, or changed on the owner's machine.
 | Lock (2026-12-29) | The menu's **Lock** shows the glass gate. A separate **Lock for real** item calls the Windows lock screen (`LockWorkStation`). |
 | Product name | **Glass Window** — confirmed by the owner; code, docs and later the shortcuts and installer all carry it. |
 | Licence | MIT — confirmed by the owner (it had been a placeholder). |
-| Stage 5 install | Per-user install to `{localappdata}\Programs\GlassWindow` via Inno Setup 6; uninstall keeps `config.toml` and `gate.cred` by default, with a yes/no "remove everything" dialog when interactive (Inno 6 has no checkbox for it) and `/REMOVECONFIG` when silent; the auto sign-in task is offered only on an elevated install and starts unchecked, its password typed by the owner at install time. |
+| Stage 5 install | Per-user install to `{localappdata}\Programs\GlassWindow` via Inno Setup 6; uninstall keeps `config.toml` and `gate.cred` by default, with a yes/no "remove everything" dialog when interactive (Inno 6 has no checkbox for it) and the `GLASS_REMOVECONFIG=1` environment variable when silent; the auto sign-in task is offered only on an elevated install and starts unchecked, its password typed by the owner at install time. |
 
 The stage 4 plan is `docs/stage-4-signin-plan.md`; the stage 5 plan is `docs/stage-5-plan.md`.
 **Settled:** the name (Glass Window) and the licence (MIT), plus the stage 5 install decisions in the table above.
@@ -233,7 +233,7 @@ Uninstall runs in one fixed order, before any file is deleted:
 6. a probe of HKLM Winlogon for a leftover `DefaultPassword`, with a loud warning if auto
    sign-in survived a non-elevated uninstall;
 7. keep-or-wipe `config.toml` and `gate.cred`: a yes/no dialog when interactive, wiped only
-   with `/REMOVECONFIG` when silent. Both files are **kept by default** — the owner's decision.
+   with the `GLASS_REMOVECONFIG=1` environment variable when silent. Both files are **kept by default** — the owner's decision.
 
 The transient files (`taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`, plus the
 `config.toml.tmp` / `gate.cred.tmp` halves of the atomic writes, if a write died
