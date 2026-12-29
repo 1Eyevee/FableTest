@@ -27,20 +27,12 @@ program themselves, when they choose to. Do not ask to connect to the PC.
 | Things that cannot be hidden | Accepted (see below). |
 | Design | Approved on 2026-12-28. |
 | Where the code lives | This repository. Work on branches, pull requests into `main`. |
+| Sign-in approach (2026-12-29) | Auto sign-in at boot plus a full-screen glass gate (option 1). The owner accepted: the password stored for auto sign-in (set by the owner at install, stage 5), the gate being a cover over an already-unlocked session, and Ctrl+Alt+Del / Ctrl+Alt+Shift+W staying able to expose the desktop. |
+| Account (2026-12-29) | Microsoft account. Its password cannot be checked by `LogonUserW`, so the gate checks a PIN or password the owner sets in Glass Desktop, stored as a salted hash in `%LOCALAPPDATA%\GlassDesktop\`. |
+| Lock (2026-12-29) | The menu's **Lock** shows the glass gate. A separate **Lock for real** item calls the Windows lock screen (`LockWorkStation`). |
 
-**Still open:** how the sign-in screen works. Three options were offered and none was chosen yet:
-
-1. *Recommended.* Windows signs in silently at start-up, then a full-screen glass screen asks for the Windows password
-   before showing the desktop. It looks like their own OS but is easier to get past than the real Windows sign-in.
-2. Keep the real Windows sign-in and only restyle it (wallpaper, colours). Fully secure, still recognisably Windows.
-3. Own welcome screen with no password.
-
-Ask again before building stage 4. Option 1 changes the PC's security, so it needs the owner's explicit choice.
-The full research and architecture plan for stage 4 are in `docs/stage-4-signin-plan.md` (written 2026-12-29): no program
-can draw over the real Windows sign-in screen, so option 1 (silent sign-in plus a glass gate) is the only route to the
-approved design; the password check uses `LogonUserW`, which works for local and domain accounts but not Microsoft
-accounts (those need a fallback secret set inside Glass Desktop).
-Also still open: the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
+The stage 4 plan is `docs/stage-4-signin-plan.md`.
+**Still open:** the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
 
 ## What no program can hide
 
@@ -74,8 +66,8 @@ Safety rules, which are part of the design:
 - A second small process (the guard) watches the first. If the main one crashes or is killed, the guard puts the taskbar
   back and starts it again. Three quick crashes in a row and it stays off.
 - No system file is replaced. Nothing is injected into other programs.
-- The Windows key is watched by a low-level hook on a thread of its own: a tap alone opens search, but the key held with
-  another one (Win+E, Win+L, and the rest) stays Windows', and the hook never slows a key down.
+- The Windows key is watched by a low-level hook on a thread of its own: a tap alone opens search, Win+L alone shows the
+  Glass gate, but the key held with another one (Win+E, and the rest) stays Windows', and the hook never slows a key down.
 - What the taskbar was like is written to a file *before* it is hidden.
 
 ## Build stages
@@ -85,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock (needs the open decision above) | Not started |
+| 4 | Sign-in screen and lock | **Built and smoke-tested on GitHub's Windows machine** (run 41, commit `e75c08d`): 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration + the hatch watch). The gate itself awaits the owner's first live test. Pull request 4, waiting for the owner to merge. |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
@@ -101,10 +93,13 @@ crates/core    everything decided without asking Windows; unit-tested, runs on a
   guard.rs     the guard's rule: when to restart after a crash
   launcher.rs  the launcher grid: where each icon stands; which apps a query keeps
   search.rs    search: how well a name matches; a safe parser for sums
+  signin.rs    the gate: its state machine (tries, cooldown), its layout, the masked field
   taskbar.rs   the note written before the taskbar is hidden
   time.rs      the menu bar clock
 crates/shell   the Windows program
   main.rs      options, single instance, the guard process, crash file
+  auth.rs      the Glass password: a salted PBKDF2-SHA256 hash in gate.cred, checked
+               with a constant-time compare; the account name and picture for the gate
   app.rs       the bar, the dock, the desktop, the launcher, the search field, the control
                panel, the app switcher, the notifications, and the loop that ties them together
   desktop.rs   the desktop files, the painted wallpapers, and putting the real desktop below us
@@ -112,8 +107,10 @@ crates/shell   the Windows program
                and the desktop sheet: the same minus rim, shade and shadow
   gfx.rs       compositor, Direct2D surfaces, text, pictures
   search.rs    what the search field finds: sums, apps, files, settings, the web
+  signin.rs    the gate window: the full-screen cover, the picture and name, the masked
+               field, the power row; the marker file and the mutex that keep one gate alive
   win.rs       window classes; the window procedure only queues events; the Windows key and
-               Alt+Tab hooks; the volume watch
+               Alt+Tab hooks; the session watch; the volume watch
   apps.rs      open windows, program names, icons, activate, launch, the Start Menu's apps
   taskbar.rs   hide and restore the taskbar; reserved strips (app bars)
 .github/workflows/ci.yml   format, lint, tests, release build, then smoke.ps1
@@ -182,6 +179,22 @@ restarts can hide a fast crash from the smoke test's process check, and make its
 notifications and the volume pop-up can take focus for a moment, so worst case is a stale banner until the next click;
 the switcher and control panel are exercised by hand, not by the smoke test.
 
+Known shortcuts in stage 4 so far: the gate is its own process, raised by the menu's **Lock**, by Win+L (which the
+hook swallows), by `--lock`, and by a real unlock of the Windows session; while its `gate.txt` marker stands and no
+gate lives, the desktop raises it again within a second, so a killed or crashed gate comes back by itself. It does
+not hide the Windows taskbar itself, and its power buttons stand at the very bottom, so on a real PC check that the
+cover sits over the taskbar. The gate takes the keyboard through `SetForegroundWindow`, which Windows' foreground
+lock can refuse — one click on the cover re-focuses it. Its way out is Escape (and the power buttons), and it lifts
+itself too: when the desktop's host window has been gone for over five seconds — the hatch, a quit, or a guard that
+gave up — the cover comes off, while a crash the guard answers in well under a second never outlasts the grace. The
+gate never closes on losing focus, on purpose, and a Win tap while it is up still opens search behind the cover,
+which leaves the gate alone. A gate that dies without cleaning up — a hard crash or a kill — leaves its marker
+standing, and the desktop then raises it every second until the desktop itself is gone or sign-in is switched off;
+a strike counter mirroring the guard's is a fast-follow candidate. A password check that fails for a reason other than a wrong password counts as wrong (fail
+closed) and says so. Waking from sleep re-covers the session only when the wake passes through a real lock and
+unlock. The account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
+`User Account Pictures`, newest wins.
+
 ## Build and run
 
 On Windows, with [Rust](https://rustup.rs) and the Visual Studio C++ build tools:
@@ -194,9 +207,12 @@ target\release\glass.exe --quit      ends it and brings Windows back
 target\release\glass.exe --restore   brings the taskbar back, whatever happened
 target\release\glass.exe --search    opens the search field of the running copy
 target\release\glass.exe --launcher  opens the launcher of the running copy
+target\release\glass.exe --lock      shows the sign-in gate over the running copy
+target\release\glass.exe --gate      raises the sign-in gate as its own window
+target\release\glass.exe --set-credential  asks for a new Glass password, typed twice
 ```
 
-The Windows key opens search. Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
+The Windows key opens search; Win+L shows the gate. Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
 
 ```
 rustup target add x86_64-pc-windows-gnu
@@ -212,7 +228,7 @@ cargo fmt --all --check
 2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
    Say so plainly when handing over; the owner will see it first when they run it themselves.
 3. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2, then 3.
-4. The sign-in question was put to the owner again on 2026-12-29; stage 4 waits for the answer. The plan is in
+4. Stage 4 is being built on branch `stage-4-signin`, in the milestones above. The plan is in
    `docs/stage-4-signin-plan.md`.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The guide (stage 6)
    should use screenshots from the CI run.

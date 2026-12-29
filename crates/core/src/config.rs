@@ -11,6 +11,8 @@ pub struct Config {
     pub live_glass: bool,
     /// The desktop wallpaper: a painted name (`aurora`, `dusk`, `paper`) or the path of a picture.
     pub wallpaper: String,
+    /// The sign-in gate.
+    pub signin: Signin,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +25,15 @@ pub struct Dock {
     pub magnify: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Signin {
+    /// Whether the gate stands at boot and on Lock.
+    pub enabled: bool,
+    /// The account picture: a path, or empty for a painted circle with the initial.
+    pub picture: String,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -30,6 +41,7 @@ impl Default for Config {
             dock: Dock::default(),
             live_glass: true,
             wallpaper: "aurora".into(),
+            signin: Signin::default(),
         }
     }
 }
@@ -39,6 +51,14 @@ impl Default for Dock {
             pins: vec![r"C:\Windows\explorer.exe".into()],
             icon: 48.0,
             magnify: true,
+        }
+    }
+}
+impl Default for Signin {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            picture: "".into(),
         }
     }
 }
@@ -67,6 +87,17 @@ mod tests {
         assert_eq!(Config::parse("[dock]\nicon = 9000.0").dock.icon, 96.0);
         let mut c = Config::default();
         c.dock.pins.push(r"C:\Apps\notes.exe".into());
+        assert_eq!(Config::parse(&c.to_text()), c);
+    }
+    #[test]
+    fn the_signin_section_defaults_and_round_trips() {
+        let s = Config::default().signin;
+        assert!(s.enabled && s.picture.is_empty());
+        let c = Config::parse("[signin]\nenabled = false\npicture = \"a.png\"");
+        assert!(!c.signin.enabled);
+        assert_eq!(c.signin.picture, "a.png");
+        let mut c = Config::default();
+        c.signin.picture = "a.png".into();
         assert_eq!(Config::parse(&c.to_text()), c);
     }
 }

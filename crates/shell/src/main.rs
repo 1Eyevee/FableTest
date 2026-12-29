@@ -2,10 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
 mod apps;
+mod auth;
 mod desktop;
 mod gfx;
 mod glass;
 mod search;
+mod signin;
 mod taskbar;
 mod win;
 
@@ -14,7 +16,10 @@ use std::os::windows::process::CommandExt;
 use std::time::Instant;
 use windows::core::w;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
-use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+use windows::Win32::System::Console::{
+    AttachConsole, GetConsoleMode, GetStdHandle, SetConsoleMode, ATTACH_PARENT_PROCESS,
+    CONSOLE_MODE, ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
+};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -28,7 +33,12 @@ const HELP: &str = "glass [option]
   --search    open the search field of the running copy
   --launcher  open the launcher of the running copy
   --controls  open the control panel of the running copy
+  --gate      raise the sign-in gate as its own window
+  --lock      ask the running copy to show the sign-in gate
   --notify    post a notification banner (title body)
+  --set-credential  ask for a new Glass password (typed twice)
+  --credential-status  say whether a Glass password is set (0 = set, 1 = not)
+  --auth-check  check a typed password against the stored one (0 = matches)
   --version
 
 The Windows key opens search. Ctrl+Alt+Shift+W brings Windows back at any time.";
@@ -60,6 +70,10 @@ fn main() {
         "--controls" => {
             win::ask_controls();
         }
+        "--gate" => gate(),
+        "--lock" => {
+            win::ask_gate();
+        }
         "--notify" => {
             let title = arg(1);
             let body = arg(2);
@@ -69,6 +83,9 @@ fn main() {
             let _ = std::fs::write(&path, format!("{title}\n{body}"));
             win::ask_notify();
         }
+        "--set-credential" => set_credential(),
+        "--credential-status" => std::process::exit(i32::from(!auth::has_credential())),
+        "--auth-check" => auth_check(),
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
@@ -80,7 +97,8 @@ fn main() {
 }
 
 /// Start this program again with other options, cut loose from this copy.
-fn spawn(args: &[String]) {
+/// The desktop raises the gate through it, as the guard starts it again.
+pub(crate) fn spawn(args: &[String]) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -89,6 +107,61 @@ fn spawn(args: &[String]) {
         .args(args)
         .creation_flags(0x0000_0008 | 0x0000_0200)
         .spawn();
+}
+
+/// Raise the sign-in gate as its own program. It ends when the password is right
+/// or stored, when Escape is pressed, or at once when sign-in is turned off.
+fn gate() {
+    if let Err(e) = signin::run() {
+        eprintln!("the gate could not open: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// Ask for a new Glass password twice and store it; the typing is never echoed.
+fn set_credential() {
+    let (first, second) = (secret(), secret());
+    match (first, second) {
+        (Some(a), Some(b)) if a == b && !a.is_empty() => {
+            if let Err(e) = auth::set_credential(&a) {
+                eprintln!("could not store the password: {e}");
+                std::process::exit(1);
+            }
+            println!("the Glass password is set.");
+        }
+        _ => {
+            eprintln!("the two passwords were not the same, or empty; nothing was stored.");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Check a typed password against the stored Glass password; exit 0 when it matches.
+fn auth_check() {
+    let ok = secret().is_some_and(|p| auth::verify(&p).unwrap_or(false));
+    std::process::exit(i32::from(!ok));
+}
+
+/// One line of input, with the console echo silenced while it is read; None when
+/// the input ends, fails, or there is no console handle.
+fn secret() -> Option<String> {
+    let Ok(h) = (unsafe { GetStdHandle(STD_INPUT_HANDLE) }) else {
+        return None;
+    };
+    let mut mode = CONSOLE_MODE(0);
+    let console = unsafe { GetConsoleMode(h, &mut mode) }.is_ok();
+    if console {
+        let _ = unsafe { SetConsoleMode(h, mode & !ENABLE_ECHO_INPUT) };
+    }
+    let mut line = String::new();
+    let got = std::io::stdin().read_line(&mut line).unwrap_or(0);
+    if console {
+        let _ = unsafe { SetConsoleMode(h, mode) };
+    }
+    if got == 0 {
+        return None;
+    }
+    Some(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn run(trial: bool, strikes: u32) {
