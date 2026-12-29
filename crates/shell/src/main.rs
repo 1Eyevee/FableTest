@@ -3,6 +3,7 @@
 mod app;
 mod apps;
 mod auth;
+mod autostart;
 mod desktop;
 mod gfx;
 mod glass;
@@ -39,6 +40,9 @@ const HELP: &str = "glass [option]
   --set-credential  ask for a new Glass password (typed twice)
   --credential-status  say whether a Glass password is set (0 = set, 1 = not)
   --auth-check  check a typed password against the stored one (0 = matches)
+  --autostart on|off|status  start glass with Windows (status: 0 = on)
+  --autologon status|off|set  auto sign-in; off and set need elevation;
+                              Microsoft account: the email is the name
   --version
 
 The Windows key opens search. Ctrl+Alt+Shift+W brings Windows back at any time.";
@@ -86,6 +90,8 @@ fn main() {
         "--set-credential" => set_credential(),
         "--credential-status" => std::process::exit(i32::from(!auth::has_credential())),
         "--auth-check" => auth_check(),
+        "--autostart" => autostart_cli(arg(1)),
+        "--autologon" => autologon_cli(arg(1)),
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),
@@ -140,6 +146,133 @@ fn set_credential() {
 fn auth_check() {
     let ok = secret().is_some_and(|p| auth::verify(&p).unwrap_or(false));
     std::process::exit(i32::from(!ok));
+}
+
+/// `--autostart on|off|status`: the Run key, the start-with-Windows switch.
+/// HKCU only, so it never needs elevation. `status` prints the state and
+/// exits 0 when on, 1 when off, like `--credential-status`.
+fn autostart_cli(action: &str) {
+    match autostart::parse_action(action) {
+        Some(autostart::Action::On) => autostart_write(true),
+        Some(autostart::Action::Off) => autostart_write(false),
+        Some(autostart::Action::Status) => {
+            let on = autostart::autostart_enabled();
+            println!("{}", if on { "on" } else { "off" });
+            std::process::exit(i32::from(!on));
+        }
+        _ => {
+            eprintln!("usage: glass --autostart on|off|status");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Write or remove the Run value, then say which way it went.
+fn autostart_write(enable: bool) {
+    match autostart::set_autostart(enable) {
+        Ok(()) => println!(
+            "start with Windows is {}.",
+            if enable { "on" } else { "off" }
+        ),
+        Err(e) => {
+            eprintln!("could not change the Run key: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `--autologon status|off|set`: the Winlogon keys, the machine-wide auto
+/// sign-in. `status` prints the state and exits 0 when set, 1 when not.
+/// `off` and `set` need elevation.
+fn autologon_cli(action: &str) {
+    match autostart::parse_action(action) {
+        Some(autostart::Action::Status) => {
+            let status = autostart::autologon_status();
+            println!("{}", autostart::autologon_summary(&status));
+            std::process::exit(i32::from(!status.enabled));
+        }
+        Some(autostart::Action::Off) => autologon_off(),
+        Some(autostart::Action::Set) => set_autologon(),
+        _ => {
+            eprintln!("usage: glass --autologon status|off|set");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Clear the Winlogon values, gently, so a non-elevated uninstall never
+/// fails on it: nothing configured, exit 0 at once and nothing written;
+/// configured and elevated, the values go and exit 0; configured but not
+/// elevated, a message on stderr and exit 0 all the same — the owner
+/// re-runs the uninstall elevated, or this flag from an admin prompt, to
+/// clear auto sign-in after all.
+fn autologon_off() {
+    if !autostart::autologon_configured() {
+        println!("auto sign-in is not set; nothing to remove.");
+        return;
+    }
+    if !autostart::is_elevated() {
+        eprintln!(
+            "auto sign-in is set, but this prompt is not elevated; run the \
+             uninstall elevated, or `glass --autologon off` from an admin \
+             prompt, to clear it."
+        );
+        return;
+    }
+    match autostart::autologon_clear() {
+        Ok(()) => println!("auto sign-in is off; the Winlogon values are removed."),
+        Err(e) => {
+            eprintln!("could not remove the Winlogon values: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Ask for the account name and the password twice, echo off, and write
+/// the four Winlogon values. The password is never an argument, never in
+/// a file, and never logged. Needs elevation.
+fn set_autologon() {
+    if !autostart::is_elevated() {
+        eprintln!("auto sign-in needs an elevated prompt; run this from an admin prompt.");
+        std::process::exit(1);
+    }
+    println!(
+        "auto sign-in stores the Windows password in the registry in plain \
+         text, and the key can be read remotely by the Authenticated Users \
+         group. For a Microsoft account the name is usually the full email \
+         address, not the local profile name. A safer alternative is \
+         Microsoft's Sysinternals Autologon, which stores the password as \
+         an LSA secret instead."
+    );
+    let current = std::env::var("USERNAME").unwrap_or_default();
+    println!("account name to sign in [{current}]:");
+    let typed = secret().unwrap_or_default();
+    let user = if typed.trim().is_empty() {
+        current
+    } else {
+        typed.trim().to_string()
+    };
+    if user.is_empty() {
+        eprintln!("no account name; nothing was set.");
+        std::process::exit(1);
+    }
+    println!("password, then again (echo off):");
+    let (first, second) = (secret(), secret());
+    match (first, second) {
+        (Some(a), Some(b)) if a == b && !a.is_empty() => {
+            match autostart::autologon_set(&user, &a) {
+                Ok(()) => println!("auto sign-in is set for {user}."),
+                Err(e) => {
+                    eprintln!("could not write the Winlogon values: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        _ => {
+            eprintln!("the two passwords were not the same, or empty; nothing was set.");
+            std::process::exit(1);
+        }
+    }
 }
 
 /// One line of input, with the console echo silenced while it is read; None when
