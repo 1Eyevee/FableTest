@@ -17,6 +17,9 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -44,6 +47,10 @@ pub enum Ev {
     Controls,
     /// A notification was asked for, from `glass --notify`.
     Notify,
+    /// The sign-in gate was asked for: the menu's Lock, Win+L, or `glass --lock`.
+    Gate,
+    /// The session was unlocked after a real lock; the gate covers it again.
+    SessionUnlock,
     /// The volume of the default playback endpoint changed: the level, 0 to 100,
     /// and whether the endpoint is muted.
     Volume(u8, bool),
@@ -66,13 +73,14 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 9]> = const { Cell::new([0; 9]) };
+    static IDS: Cell<[u32; 10]> = const { Cell::new([0; 10]) };
 }
 
 /// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
 static HOOKED: AtomicIsize = AtomicIsize::new(0);
 static HOOK_MSG: AtomicU32 = AtomicU32::new(0);
 static HOOK_MSG2: AtomicU32 = AtomicU32::new(0);
+static HOOK_MSG3: AtomicU32 = AtomicU32::new(0);
 
 fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
@@ -110,7 +118,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab, volume] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab, volume, gate] =
+        IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -150,6 +159,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         }
         // Alt+F4 on a menu must not destroy it behind our back.
         WM_CLOSE => {}
+        // The session was unlocked after a real lock (CAD, the Windows lock
+        // screen, a resume): the gate covers the session again. A lock event
+        // needs nothing: the real lock screen covers everything until the
+        // unlock comes and raises the gate.
+        WM_WTSSESSION_CHANGE if w.0 as u32 == WTS_SESSION_UNLOCK => push(Ev::SessionUnlock),
         _ if m == shell && shell != 0 => push(Ev::Shell),
         _ if m == explorer && explorer != 0 => push(Ev::Explorer),
         _ if m == quit && quit != 0 => push(Ev::Quit),
@@ -158,6 +172,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == launcher && launcher != 0 => push(Ev::Launcher),
         _ if m == controls && controls != 0 => push(Ev::Controls),
         _ if m == notify && notify != 0 => push(Ev::Notify),
+        _ if m == gate && gate != 0 => push(Ev::Gate),
         _ if m == volume && volume != 0 => push(Ev::Volume(w.0 as u8, l.0 != 0)),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
@@ -186,6 +201,9 @@ fn controls_message() -> u32 {
 fn notify_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopNotify")) }
 }
+fn gate_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopGate")) }
+}
 fn volume_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopVolume")) }
 }
@@ -203,6 +221,7 @@ pub fn register() -> Result<()> {
             notify_message(),
             alttab_message(),
             volume_message(),
+            gate_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -240,6 +259,9 @@ pub fn host(take_hotkey: bool) -> Result<isize> {
             None,
         )?;
         let _ = RegisterShellHookWindow(h);
+        // The session's lock and unlock: the gate covers the session again
+        // after a real unlock. The registration dies with the window.
+        let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         SetTimer(Some(h), 1, 1000, None);
         if take_hotkey {
             // Ctrl+Alt+Shift+W: the way back to normal Windows.
@@ -407,6 +429,10 @@ pub fn ask_controls() -> bool {
 pub fn ask_notify() -> bool {
     notify(notify_message())
 }
+/// Ask the running copy to raise the sign-in gate.
+pub fn ask_gate() -> bool {
+    notify(gate_message())
+}
 fn notify(msg: u32) -> bool {
     // The running copy may still be starting up: its host window appears a moment
     // after the process does, and a command posted before that is lost. Look for
@@ -424,12 +450,14 @@ fn notify(msg: u32) -> bool {
 }
 
 /// A thread of its own that watches the keyboard: the Windows key tapped by itself opens search
-/// instead of the Windows Start menu. Every other key, and the Windows key held with another one
-/// (Win+E, Win+L, and the rest), passes through untouched. `host` hears about the tap.
+/// instead of the Windows Start menu, and Win+L raises the glass gate instead of Windows' lock
+/// screen. Every other key, and the Windows key held with another one (Win+E and the rest),
+/// passes through untouched. `host` hears about the tap.
 pub fn hook(host: isize) -> Result<()> {
     HOOKED.store(host, Ordering::SeqCst);
     HOOK_MSG.store(winkey_message(), Ordering::SeqCst);
     HOOK_MSG2.store(alttab_message(), Ordering::SeqCst);
+    HOOK_MSG3.store(gate_message(), Ordering::SeqCst);
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(keys)
@@ -444,6 +472,22 @@ const VK_CONTROL: i32 = 0x11;
 const VK_SHIFT: i32 = 0x10;
 const VK_MENU: i32 = 0x12;
 const VK_TAB: u32 = 0x09;
+/// The L of Win+L, the Glass lock.
+const VK_L: u32 = 0x4C;
+
+/// Whether a key event is the Glass lock: L pressed while the Windows key is
+/// held by itself, with no Ctrl, Alt or Shift down. Pure, so the rule is
+/// tested without a keyboard; the hook asks the state of the keys itself.
+fn is_glass_lock(
+    vk: u32,
+    keydown: bool,
+    win_held: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+) -> bool {
+    keydown && vk == VK_L && win_held && !(ctrl || alt || shift)
+}
 
 fn keys() {
     let Ok(hi) = (unsafe { GetModuleHandleW(None) }) else {
@@ -459,6 +503,9 @@ fn keys() {
 
 /// Whether the Windows key is down and we swallowed its press.
 static HELD: AtomicBool = AtomicBool::new(false);
+/// Whether Win+L is in flight: its repeats and its release are swallowed too,
+/// so Windows never sees half of a combo it must not act on.
+static LOCK_HELD: AtomicBool = AtomicBool::new(false);
 /// Whether an Alt+Tab press is in flight: its Tab releases are swallowed too, and
 /// Alt's release ends the sequence (it is let through, so Windows does not keep Alt down).
 static TAB_HELD: AtomicBool = AtomicBool::new(false);
@@ -491,6 +538,34 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if w.0 == WM_KEYUP as usize && HELD.swap(false, Ordering::SeqCst) {
             return LRESULT(1);
         }
+    }
+    if is_glass_lock(
+        k.vkCode,
+        w.0 == WM_KEYDOWN as usize,
+        HELD.load(Ordering::SeqCst),
+        unsafe { GetAsyncKeyState(VK_CONTROL) < 0 },
+        unsafe { GetAsyncKeyState(VK_MENU) < 0 },
+        unsafe { GetAsyncKeyState(VK_SHIFT) < 0 },
+    ) {
+        // Win+L shows the glass gate: the press is swallowed, never reaches
+        // Windows, and the running copy is told to raise the gate. Only the
+        // first press tells; the repeats are swallowed as well.
+        if !LOCK_HELD.swap(true, Ordering::SeqCst) {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(hwnd(HOOKED.load(Ordering::SeqCst))),
+                    HOOK_MSG3.load(Ordering::SeqCst),
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+        return LRESULT(1);
+    }
+    if w.0 == WM_KEYUP as usize && k.vkCode == VK_L && LOCK_HELD.load(Ordering::SeqCst) {
+        // The release of a swallowed Win+L, so Windows is left with no key down.
+        LOCK_HELD.store(false, Ordering::SeqCst);
+        return LRESULT(1);
     }
     if k.vkCode == VK_TAB {
         // Alt+Tab opens the app switcher. Ctrl+Alt+Tab and plain Tab pass through.
@@ -609,5 +684,25 @@ fn volume_setup() -> Result<()> {
     // Stay here: the apartment and the registration live as long as this thread does.
     loop {
         std::thread::park();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_win_l_with_no_other_modifier_is_the_glass_lock() {
+        // L pressed while Win is held by itself: the glass lock.
+        assert!(is_glass_lock(VK_L, true, true, false, false, false));
+        // A modifier makes it a Windows shortcut, as every held Win combo is.
+        assert!(!is_glass_lock(VK_L, true, true, true, false, false));
+        assert!(!is_glass_lock(VK_L, true, true, false, true, false));
+        assert!(!is_glass_lock(VK_L, true, true, false, false, true));
+        // Without the Windows key held, L is just L.
+        assert!(!is_glass_lock(VK_L, true, false, false, false, false));
+        // The release is not a press, and another key is not L.
+        assert!(!is_glass_lock(VK_L, false, true, false, false, false));
+        assert!(!is_glass_lock(VK_TAB, true, true, false, false, false));
     }
 }

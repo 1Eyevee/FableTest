@@ -12,7 +12,7 @@ use glass_core::config::Config;
 use glass_core::signin::{self, GateLayout, GateState};
 use std::path::{Path, PathBuf};
 use windows::core::{Result, PCWSTR};
-use windows::Win32::Foundation::GENERIC_READ;
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, GENERIC_READ};
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory2, GUID_WICPixelFormat32bppBGRA, IWICBitmapSource, IWICImagingFactory,
     WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand, WICRect,
@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
+use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, MUTEX_ALL_ACCESS};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, SetTimer, TranslateMessage, MSG,
 };
@@ -200,6 +201,37 @@ fn config() -> Config {
     Config::parse(&std::fs::read_to_string(app::dir().join("config.toml")).unwrap_or_default())
 }
 
+/// The mutex the gate holds while it is up. One gate at a time: a second
+/// `--gate` sees it and ends, and the desktop asks `alive()` before starting one.
+const SINGLE: &str = "GlassDesktopGateSingle";
+
+/// Whether a gate is up: the mutex exists while the gate program holds it, and
+/// is gone when the gate ends or crashes. The desktop asks once a second, so a
+/// gate that died leaves the session covered again.
+pub fn alive() -> bool {
+    let wide: Vec<u16> = SINGLE.encode_utf16().chain([0]).collect();
+    unsafe {
+        match OpenMutexW(MUTEX_ALL_ACCESS, false, PCWSTR::from_raw(wide.as_ptr())) {
+            Ok(h) => {
+                let _ = CloseHandle(h);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
+
+/// Removes the gate's marker when the gate program ends, on every way out but
+/// a kill. The desktop reads the marker to know a gate should be up; a gate
+/// that ended — by the password, by Escape, by the session ending — must not
+/// leave it standing, or the desktop would raise a gate nobody asked for.
+struct Marker;
+impl Drop for Marker {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(app::gate_note());
+    }
+}
+
 /// One of the gate's rectangles, in the units the painter works in.
 fn at(r: glass_core::signin::Rect) -> Rect {
     rect(r.x as f32, r.y as f32, r.w as f32, r.h as f32)
@@ -216,14 +248,31 @@ struct View {
 }
 
 /// Run the gate as its own program. It paints nothing and ends at once when
-/// sign-in is turned off in the config; otherwise it raises the full-screen cover
-/// and stays until the password is right or stored, until Escape, or until Windows
-/// ends the session.
+/// sign-in is turned off in the config, or when a gate is already up; otherwise
+/// it raises the full-screen cover and stays until the password is right or
+/// stored, until Escape, or until Windows ends the session.
 pub fn run() -> Result<()> {
+    let name: Vec<u16> = SINGLE.encode_utf16().chain([0]).collect();
+    unsafe {
+        // One gate at a time: the mutex lives as long as this program does, and
+        // a second gate ends at once instead of covering the first.
+        let _gate = CreateMutexW(None, true, PCWSTR::from_raw(name.as_ptr()));
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+    }
     let cfg = config();
     if !cfg.signin.enabled {
+        // A marker a crashed gate left behind must not survive: the desktop
+        // would raise a gate that ends at once, over and over.
+        let _ = std::fs::remove_file(app::gate_note());
         return Ok(());
     }
+    // From here on, every way out of this function removes the marker: the
+    // password, Escape, the session ending, an error, or a panic. A kill leaves
+    // it, and the desktop then starts a gate again.
+    let _marker = Marker;
+    let _ = std::fs::write(app::gate_note(), format!("{}\n", std::process::id()));
     // Decoding a picture needs COM on this thread; the call does nothing when the
     // thread already has it.
     unsafe {

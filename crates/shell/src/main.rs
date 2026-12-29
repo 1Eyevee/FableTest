@@ -34,6 +34,7 @@ const HELP: &str = "glass [option]
   --launcher  open the launcher of the running copy
   --controls  open the control panel of the running copy
   --gate      raise the sign-in gate as its own window
+  --lock      ask the running copy to show the sign-in gate
   --notify    post a notification banner (title body)
   --set-credential  ask for a new Glass password (typed twice)
   --credential-status  say whether a Glass password is set (0 = set, 1 = not)
@@ -70,6 +71,9 @@ fn main() {
             win::ask_controls();
         }
         "--gate" => gate(),
+        "--lock" => {
+            win::ask_gate();
+        }
         "--notify" => {
             let title = arg(1);
             let body = arg(2);
@@ -93,7 +97,8 @@ fn main() {
 }
 
 /// Start this program again with other options, cut loose from this copy.
-fn spawn(args: &[String]) {
+/// The desktop raises the gate through it, as the guard starts it again.
+pub(crate) fn spawn(args: &[String]) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };

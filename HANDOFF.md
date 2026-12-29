@@ -66,8 +66,8 @@ Safety rules, which are part of the design:
 - A second small process (the guard) watches the first. If the main one crashes or is killed, the guard puts the taskbar
   back and starts it again. Three quick crashes in a row and it stays off.
 - No system file is replaced. Nothing is injected into other programs.
-- The Windows key is watched by a low-level hook on a thread of its own: a tap alone opens search, but the key held with
-  another one (Win+E, Win+L, and the rest) stays Windows', and the hook never slows a key down.
+- The Windows key is watched by a low-level hook on a thread of its own: a tap alone opens search, Win+L alone shows the
+  Glass gate, but the key held with another one (Win+E, and the rest) stays Windows', and the hook never slows a key down.
 - What the taskbar was like is written to a file *before* it is hidden.
 
 ## Build stages
@@ -77,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine), 4b (credential) and 4c (gate window) done; 4d (lock integration) to come. |
+| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine), 4b (credential) and 4c (gate window) done; 4d (lock integration) built and under review. |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
@@ -107,8 +107,10 @@ crates/shell   the Windows program
                and the desktop sheet: the same minus rim, shade and shadow
   gfx.rs       compositor, Direct2D surfaces, text, pictures
   search.rs    what the search field finds: sums, apps, files, settings, the web
+  signin.rs    the gate window: the full-screen cover, the picture and name, the masked
+               field, the power row; the marker file and the mutex that keep one gate alive
   win.rs       window classes; the window procedure only queues events; the Windows key and
-               Alt+Tab hooks; the volume watch
+               Alt+Tab hooks; the session watch; the volume watch
   apps.rs      open windows, program names, icons, activate, launch, the Start Menu's apps
   taskbar.rs   hide and restore the taskbar; reserved strips (app bars)
 .github/workflows/ci.yml   format, lint, tests, release build, then smoke.ps1
@@ -177,14 +179,17 @@ restarts can hide a fast crash from the smoke test's process check, and make its
 notifications and the volume pop-up can take focus for a moment, so worst case is a stale banner until the next click;
 the switcher and control panel are exercised by hand, not by the smoke test.
 
-Known shortcuts in stage 4 so far: the gate is raised standalone with `--gate` until milestone 4d wires the lock;
-it does not hide the Windows taskbar itself, and its power buttons stand at the very bottom, so on a real PC check
-that the cover sits over the taskbar (the desktop app hides it anyway once 4d lands); the gate takes the keyboard
-through `SetForegroundWindow`, which Windows' foreground lock can refuse — one click on the cover re-focuses it;
-its way out is Escape (and the power buttons), since the Ctrl+Alt+Shift+W hook belongs to the desktop program and
-the gate does not install it — Task Manager stays the system backstop; the gate never closes on losing focus, on
-purpose; a password check that fails for a reason other than a wrong password counts as wrong (fail closed) and
-says so; the account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
+Known shortcuts in stage 4 so far: the gate is its own process, raised by the menu's **Lock**, by Win+L (which the
+hook swallows), by `--lock`, and by a real unlock of the Windows session; while its `gate.txt` marker stands and no
+gate lives, the desktop raises it again within a second, so a killed or crashed gate comes back by itself. It does
+not hide the Windows taskbar itself, and its power buttons stand at the very bottom, so on a real PC check that the
+cover sits over the taskbar. The gate takes the keyboard through `SetForegroundWindow`, which Windows' foreground
+lock can refuse — one click on the cover re-focuses it. Its way out is Escape (and the power buttons): Ctrl+Alt+Shift+W
+ends the desktop program, but the gate stands until Escape or Task Manager, which stays the system backstop. The gate
+never closes on losing focus, on purpose, and a Win tap while it is up still opens search behind the cover, which
+leaves the gate alone. A password check that fails for a reason other than a wrong password counts as wrong (fail
+closed) and says so. Waking from sleep re-covers the session only when the wake passes through a real lock and
+unlock. The account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
 `User Account Pictures`, newest wins.
 
 ## Build and run
@@ -199,9 +204,12 @@ target\release\glass.exe --quit      ends it and brings Windows back
 target\release\glass.exe --restore   brings the taskbar back, whatever happened
 target\release\glass.exe --search    opens the search field of the running copy
 target\release\glass.exe --launcher  opens the launcher of the running copy
+target\release\glass.exe --lock      shows the sign-in gate over the running copy
+target\release\glass.exe --gate      raises the sign-in gate as its own window
+target\release\glass.exe --set-credential  asks for a new Glass password, typed twice
 ```
 
-The Windows key opens search. Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
+The Windows key opens search; Win+L shows the gate. Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
 
 ```
 rustup target add x86_64-pc-windows-gnu

@@ -6,6 +6,7 @@ use crate::gfx::{rect, Align, Color, Gfx, Pixels, Rect};
 use crate::glass::{Glass, Sheet};
 use crate::search::Act as Found;
 use crate::search::{self, Hit};
+use crate::signin;
 use crate::taskbar::{self, Strip};
 use crate::win::{self, Ev};
 use glass_core::config::Config;
@@ -65,6 +66,19 @@ pub fn dir() -> PathBuf {
 pub fn note() -> PathBuf {
     dir().join("taskbar.txt")
 }
+/// The marker that exists while the sign-in gate is up, like `note()` for the
+/// taskbar. A gate that crashed or was killed leaves it behind, and the desktop
+/// then starts a gate again, so the session stays covered.
+pub fn gate_note() -> PathBuf {
+    dir().join("gate.txt")
+}
+/// Whether a gate is due: its marker stands and no gate is alive. Pure, so the
+/// rule is tested without Windows: a gate that is up is left alone, and a
+/// marker without a gate — a crash, or a desktop the guard restarted — raises
+/// one again.
+fn gate_due(marker: bool, alive: bool) -> bool {
+    marker && !alive
+}
 /// The notification payload that `glass --notify` left behind: the title on
 /// the first line, the body from the second on. The file is gone afterwards.
 fn notify_payload() -> (String, String) {
@@ -102,7 +116,10 @@ enum Act {
     Sleep,
     Restart,
     ShutDown,
+    /// Show the glass gate: the cover over the already-unlocked session.
     Lock,
+    /// Show the real Windows lock screen, `LockWorkStation()`.
+    LockReal,
     SignOut,
     Quit,
 }
@@ -672,7 +689,8 @@ impl App {
             line("Restart…", Act::Restart),
             line("Shut Down…", Act::ShutDown),
             None,
-            line("Lock Screen", Act::Lock),
+            line("Lock", Act::Lock),
+            line("Lock for real", Act::LockReal),
             line("Sign Out", Act::SignOut),
             None,
             line("Back to Windows", Act::Quit),
@@ -1381,6 +1399,26 @@ impl App {
         })
     }
 
+    /// Raise the sign-in gate over everything: what is open is put away, and the
+    /// gate program is started unless one is already up. The menu's Lock, Win+L,
+    /// `glass --lock`, and the session unlocking after a real lock all come here.
+    fn raise_gate(&mut self) -> Result<()> {
+        self.menu = None;
+        self.launch = None;
+        self.find = None;
+        self.controls = None;
+        self.switcher = None;
+        self.spawn_gate();
+        Ok(())
+    }
+    /// Start the gate program unless a gate is already up. Called by `raise_gate`
+    /// and by the once-a-second watch for a gate that died and left its marker.
+    fn spawn_gate(&self) {
+        if !signin::alive() {
+            crate::spawn(&["--gate".into()]);
+        }
+    }
+
     fn save(&self) {
         let _ = std::fs::write(dir().join("config.toml"), self.cfg.to_text());
     }
@@ -1423,7 +1461,8 @@ impl App {
             Act::Sleep => sleep(),
             Act::Restart => restart(),
             Act::ShutDown => shutdown(),
-            Act::Lock => unsafe {
+            Act::Lock => self.raise_gate()?,
+            Act::LockReal => unsafe {
                 let _ = LockWorkStation();
             },
             Act::SignOut => unsafe {
@@ -1656,6 +1695,9 @@ impl App {
             Ev::AltTab => self.open_switcher()?,
             Ev::Launcher => self.open_launcher()?,
             Ev::Controls => self.open_controls()?,
+            // The gate was asked for: the menu's Lock, Win+L, `glass --lock`,
+            // or the session unlocking after a real lock.
+            Ev::Gate | Ev::SessionUnlock => self.raise_gate()?,
             Ev::Notify => {
                 let (title, body) = notify_payload();
                 self.post_notice(&title, &body)?;
@@ -1677,6 +1719,13 @@ impl App {
             Ev::Timer => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());
+                }
+                // A gate that was up and is gone — a crash, or a kill — leaves
+                // its marker; start a gate again so the session stays covered,
+                // be it the gate itself that died or the desktop that was
+                // restarted by the guard.
+                if gate_due(gate_note().exists(), signin::alive()) {
+                    self.spawn_gate();
                 }
                 // Banners fade away a few seconds after they were posted.
                 let stale = self
@@ -1841,4 +1890,17 @@ pub fn run(trial: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gate_is_due_when_its_marker_stands_and_none_is_alive() {
+        assert!(gate_due(true, false), "a dead gate leaves its marker");
+        assert!(!gate_due(true, true), "a gate that is up is left alone");
+        assert!(!gate_due(false, false), "no marker, no gate");
+        assert!(!gate_due(false, true));
+    }
 }
