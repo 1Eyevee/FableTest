@@ -1,6 +1,6 @@
 # Glass Desktop: handoff
 
-Last updated 2026-12-28, during stage 2. This file is enough to continue the work without any other context.
+Last updated 2026-12-29, stage 3 complete. This file is enough to continue the work without any other context.
 
 ## The goal
 
@@ -36,6 +36,10 @@ program themselves, when they choose to. Do not ask to connect to the PC.
 3. Own welcome screen with no password.
 
 Ask again before building stage 4. Option 1 changes the PC's security, so it needs the owner's explicit choice.
+The full research and architecture plan for stage 4 are in `docs/stage-4-signin-plan.md` (written 2026-12-29): no program
+can draw over the real Windows sign-in screen, so option 1 (silent sign-in plus a glass gate) is the only route to the
+approved design; the password check uses `LogonUserW`, which works for local and domain accounts but not Microsoft
+accounts (those need a fallback secret set inside Glass Desktop).
 Also still open: the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
 
 ## What no program can hide
@@ -80,7 +84,7 @@ Safety rules, which are part of the design:
 |---|---|---|
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
-| 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **In progress**: control panel, app switcher, notification banners, and volume pop-up structures built. Pull request 3. |
+| 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
 | 4 | Sign-in screen and lock (needs the open decision above) | Not started |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
@@ -101,14 +105,15 @@ crates/core    everything decided without asking Windows; unit-tested, runs on a
   time.rs      the menu bar clock
 crates/shell   the Windows program
   main.rs      options, single instance, the guard process, crash file
-  app.rs       the bar, the dock, the desktop, the launcher, the search field, and the loop
-               that ties them together
+  app.rs       the bar, the dock, the desktop, the launcher, the search field, the control
+               panel, the app switcher, the notifications, and the loop that ties them together
   desktop.rs   the desktop files, the painted wallpapers, and putting the real desktop below us
   glass.rs     one piece of glass: window + shadow, live backdrop, tint, content, rim;
                and the desktop sheet: the same minus rim, shade and shadow
   gfx.rs       compositor, Direct2D surfaces, text, pictures
   search.rs    what the search field finds: sums, apps, files, settings, the web
-  win.rs       window classes; the window procedure only queues events; the Windows key hook
+  win.rs       window classes; the window procedure only queues events; the Windows key and
+               Alt+Tab hooks; the volume watch
   apps.rs      open windows, program names, icons, activate, launch, the Start Menu's apps
   taskbar.rs   hide and restore the taskbar; reserved strips (app bars)
 .github/workflows/ci.yml   format, lint, tests, release build, then smoke.ps1
@@ -143,7 +148,7 @@ How it works, in short:
 |---|---|
 | Core logic (14 unit tests) | Passes on GitHub's machines: `cargo test --workspace`. The new ones cover the desktop order and layout, the launcher grid and filtering, the search ranking, and the sum parser. |
 | Whole workspace compiles for Windows | CI: `cargo clippy --workspace --all-targets` with `-Dwarnings` must stay clean. |
-| Running on Windows | Stage 1 and stage 2 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
+| Running on Windows | Stages 1–3 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
 | Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. Only the owner can look at it, on their own PC, when they choose to run it. |
 
 ![Stage 1 on GitHub's Windows machine](docs/images/stage-1-ci.png)
@@ -160,13 +165,22 @@ Not yet exercised, so most likely to hide bugs:
   graphics card, and whether "Show desktop" (Win+D) behaves;
 - menu focus: the menu takes the keyboard with `SetForegroundWindow` and closes on `WM_ACTIVATE` inactive;
 - the dock's window is wider and taller than its glass (room for growing icons), so a margin around it swallows clicks;
-- Explorer showing the taskbar again; it is hidden again once a second (`taskbar::keep_hidden`).
+- Explorer showing the taskbar again; it is hidden again once a second (`taskbar::keep_hidden`);
+- the Alt+Tab hook on a real machine: whether the switcher shows, and whether Alt is really released when it closes
+  (the stuck-key bug that was fixed);
+- the volume watch's Core Audio path: it is skipped on machines without sound hardware (including CI), so it has never
+  run on a test machine, only on a developer PC.
 
 Known shortcuts in stage 2: desktop icons cannot be dragged yet and stand in a fixed order; the wallpaper is painted
 (gradient presets `aurora`, `dusk`, `moss`), a picture file comes with the settings window; the launcher keeps one icon
 per name; the search looks at files a few folders deep and never more than a few thousand; the search field has no
 blinking caret; only the primary screen is used; all Store apps share one dock icon because they run inside
 `ApplicationFrameHost.exe`.
+
+Known shortcuts in stage 3: the volume pop-up needs sound hardware and is skipped quietly without it; the guard's
+restarts can hide a fast crash from the smoke test's process check, and make its taskbar-note timing flaky;
+notifications and the volume pop-up can take focus for a moment, so worst case is a stale banner until the next click;
+the switcher and control panel are exercised by hand, not by the smoke test.
 
 ## Build and run
 
@@ -193,13 +207,13 @@ cargo fmt --all --check
 
 ## Next steps, in order
 
-1. Stage 2's CI is the first test of the desktop sheet, the launcher, the search field and the Windows key hook. After
-   each push, read the `pictures` artifact (`before`, `desktop`, `search`, `winkey`, `launcher`, `after`).
+1. Stage 3's CI passed (run 35, commit `d567f43`). After each push, read the `pictures` artifact
+   (`before`, `desktop`, `search`, `winkey`, `launcher`, `after`).
 2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
    Say so plainly when handing over; the owner will see it first when they run it themselves.
-3. Merge stage 1 (pull request 1), then stage 2 (pull request 2), then stage 3: the app switcher (Alt+Tab), the control
-   panel, the notifications, and the volume pop-up.
-4. Ask the sign-in question again before stage 4.
+3. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2, then 3.
+4. The sign-in question was put to the owner again on 2026-12-29; stage 4 waits for the answer. The plan is in
+   `docs/stage-4-signin-plan.md`.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The guide (stage 6)
    should use screenshots from the CI run.
 
