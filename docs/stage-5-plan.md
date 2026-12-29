@@ -261,11 +261,10 @@ against the alternatives:
 - **A plain script + shortcuts** — no uninstall entry, no elevation handling, no silent
   mode; the owner would uninstall by hand. Rejected.
 
-Availability on CI: the `windows-latest` runner image is expected to carry Inno Setup
-already; this was **not verifiable from here** (the web search was cancelled), so the plan
-makes the first CI run prove it — a step runs `iscc /?` and falls back to
-`choco install innosetup -y` if the compiler is missing. One line of `ci.yml`, decided by
-the first run.
+Availability on CI: **confirmed** — the `windows-latest` image (Windows Server 2025) carries
+Inno Setup 6.7.1 and Chocolatey 2.8.0 preinstalled (verified from the actions/runner-images
+readme). The CI step still guards cheaply: `iscc /?` first, falling back to
+`choco install innosetup -y` only if the compiler is missing — normally a no-op.
 
 ### 6.2 What the installer does
 
@@ -423,7 +422,7 @@ Said plainly, as HANDOFF requires:
 | The guard's 3-strikes rule counts settings restarts as quick crashes | A restart under 60 s counts; three in a row makes the guard give up — and giving up restores the taskbar, the safe outcome. Disclosed; the manual restart path remains. |
 | The Run key starts glass before the desktop is ready, adding to the boot flash | The flash is the accepted price of keeping Explorer as the shell; a scheduled-task-at-logon start is the fast-follow if the flash proves worse than stage 4 predicted. |
 | An unsigned installer frightens the owner's PC (SmartScreen) | Expected; the owner runs the installer themselves, per the hard limit; HANDOFF says what to click. |
-| Inno Setup is not on the runner image | The first CI run proves it (`iscc /?`); the choco fallback is one line. |
+| Inno Setup is not on the runner image | Resolved: confirmed preinstalled (6.7.1 on the windows-2025 image, per the runner-images readme); the `iscc /?` guard and choco fallback stay as a cheap no-op safety. |
 | The uninstaller hangs on a wedged glass copy | Every uninstall step is bounded with a timeout and a `throw`; `--quit`/`--restore` run first so the taskbar comes back even if the rest fails. |
 
 ## 10. Open questions for the owner
@@ -506,8 +505,10 @@ tree at HEAD `74f868f`.
 
 **Not verified, and said so in the plan:**
 
-- Inno Setup's presence on the `windows-latest` runner image (the web search was cancelled;
-  §6.1 makes the first CI run prove it, with a choco fallback).
+- Inno Setup's presence on the `windows-latest` runner image — **resolved after drafting:**
+  confirmed preinstalled (InnoSetup 6.7.1 and Chocolatey 2.8.0 on the windows-2025 image, per
+  the actions/runner-images readme); the §6.1 `iscc /?` guard and choco fallback stay as a
+  cheap no-op.
 - The Run-key path (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), the Startup
   folder, and the uninstall-entry key are Windows conventions, not windows-rs APIs — they
   are not in the crate source. The Run key is exercised for real on the runner in §8.2,
