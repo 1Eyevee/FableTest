@@ -1805,8 +1805,10 @@ fn web(phrase: &str) -> String {
 pub fn run(trial: bool) -> Result<()> {
     win::register()?;
     let host = win::host(true)?;
-    // A thread of its own watches the volume of the sound endpoint.
-    win::volume(host)?;
+    // A thread of its own watches the volume of the sound endpoint. Watching is
+    // a courtesy, not a necessity: a machine with no sound, or one where the
+    // thread cannot start, runs on without it, so a failure here is let pass.
+    let _ = win::volume(host);
     // A thread of its own watches the Windows key, but only when we are in charge of the screen.
     if !trial {
         win::hook(host)?;

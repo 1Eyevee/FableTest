@@ -13,7 +13,7 @@ use windows::Win32::Media::Audio::{
     eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -530,7 +530,9 @@ static VOL_MSG: AtomicU32 = AtomicU32::new(0);
 
 /// A thread of its own that watches the volume of the default playback endpoint: when it
 /// changes, the host hears about it and the pop-up is shown. The thread stays for the life
-/// of the program, as the COM apartment and the registration live with it.
+/// of the program, as the COM apartment and the registration live with it. This is a
+/// courtesy, not a necessity: a machine without sound, or one where the thread cannot
+/// start, runs on without it, so the Err may be ignored.
 pub fn volume(host: isize) -> Result<()> {
     VOL_HOST.store(host, Ordering::SeqCst);
     VOL_MSG.store(volume_message(), Ordering::SeqCst);
@@ -567,24 +569,31 @@ impl IAudioEndpointVolumeCallback_Impl for VolumeNotify_Impl {
 fn volume_watch() {
     // The callback is delivered on this thread's COM apartment.
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        // No COM on this thread: nothing to watch, and nothing made to undo.
         return;
     }
-    let Ok(enumerator) = (unsafe {
-        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-    }) else {
-        return;
+    // A machine may have no audio stack, no default endpoint, or no volume
+    // interface. Any of those ends the watch quietly and the app runs on
+    // without it. The apartment was made here, so it is undone on the way out.
+    if volume_setup().is_err() {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+}
+
+/// Finds the default playback endpoint and signs up for its volume changes,
+/// then stays here: the registration lives as long as this thread does. Every
+/// step can fail on a machine without sound; each failure ends this function
+/// with an Err, and `volume_watch` undoes the apartment.
+fn volume_setup() -> Result<()> {
+    let enumerator = unsafe {
+        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?
     };
-    let Ok(device) = (unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }) else {
-        return;
-    };
-    let Ok(endpoint) = (unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) })
-    else {
-        return;
-    };
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
+    let endpoint = unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)? };
     let notify: IAudioEndpointVolumeCallback = VolumeNotify.into();
-    if unsafe { endpoint.RegisterControlChangeNotify(&notify) }.is_err() {
-        return;
-    }
+    unsafe { endpoint.RegisterControlChangeNotify(&notify)? };
     // Stay here: the apartment and the registration live as long as this thread does.
     loop {
         std::thread::park();
