@@ -1,0 +1,40 @@
+name: uninstall-probe
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -Dwarnings
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: build-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked
+      - name: Compile the installer
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y
+            $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+          }
+          iscc installer\glass.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path installer\glass-setup.exe)) { throw 'iscc did not produce installer\glass-setup.exe' }
+      - name: Probe the silent uninstall
+        run: .github/uninstall-probe.ps1 installer\glass-setup.exe probe-dump.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-dump
+          path: probe-dump.txt
