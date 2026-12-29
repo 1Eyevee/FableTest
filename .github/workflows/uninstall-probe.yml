@@ -1,6 +1,8 @@
 name: uninstall-probe
 on:
   workflow_dispatch:
+  push:
+    branches: [wt-uninstall-probe]
 
 permissions:
   contents: read
