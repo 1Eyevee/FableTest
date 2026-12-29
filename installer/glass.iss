@@ -101,8 +101,13 @@ Type: files; Name: "{localappdata}\{#MyDataDir}\notify.txt"
   none was compiled; README-installer.md lists the fallbacks. }
 
 const
-  QuitWaitMs = 15000;   { bounded graceful wait for the process to exit (F10) }
-  KillWaitMs = 5000;    { bounded confirmation wait after taskkill /F }
+  { Bounded waits as probe counts, not milliseconds: Pascal Script has no clock
+    and no Sleep, and each probe spawns a small tasklist that itself takes
+    roughly 100-300 ms, so 100 probes is about a 15 s graceful budget and 40
+    probes about a 6 s confirmation budget. Bounded either way - the uninstall
+    cannot hang. }
+  QuitProbes = 100;
+  KillProbes = 40;
 
 { The auto sign-in task exists only when the install is elevated (§6.2). }
 function AutoLogonTaskAllowed: Boolean;
@@ -110,14 +115,12 @@ begin
   Result := IsAdminInstallMode;
 end;
 
+{ The uninstaller learns about /REMOVECONFIG from the command tail: GetCmdTail,
+  Pos and UpperCase are documented Inno and Pascal pieces. The first try used a
+  parameter loop with a case-insensitive compare that is not an Inno identifier. }
 function HasUninstallParam(const Name: string): Boolean;
-var
-  I: Integer;
 begin
-  Result := False;
-  for I := 1 to ParamCount do
-    if AnsiSameText(ParamStr(I), Name) then
-      Exit(True);
+  Result := Pos(UpperCase(Name), UpperCase(GetCmdTail)) > 0;
 end;
 
 { F10: true while ANY glass.exe process runs — main and the guard share the image
@@ -135,18 +138,14 @@ begin
 end;
 
 { F10: bounded wait — returns True only if the process is actually gone. }
-function WaitForGlassExit(BudgetMs: Integer): Boolean;
+function WaitForGlassExit(Probes: Integer): Boolean;
 var
-  Started: Integer;
+  I: Integer;
 begin
-  Started := GetTickCount;
-  Result := False;
-  repeat
+  for I := 1 to Probes do
     if not GlassRunning then
       Exit(True);
-    if Integer(GetTickCount - Started) > BudgetMs then
-      Break;
-  until False;
+  Result := False;
 end;
 
 { F11: run the auto sign-in wizard in a REAL console and capture glass's exit code.
@@ -200,13 +199,13 @@ begin
   Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, RC);
 
   { 2. wait for the process to actually exit. }
-  if not WaitForGlassExit(QuitWaitMs) then
+  if not WaitForGlassExit(QuitProbes) then
   begin
     { 3. still alive after the budget: force. /IM matches the image name, so the
           guard dies with the main process — it must not survive to restart glass. }
     RC := 0;
     Exec(ExpandConstant('{cmd}'), '/c taskkill /F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, RC);
-    if not WaitForGlassExit(KillWaitMs) then
+    if not WaitForGlassExit(KillProbes) then
       MsgBox('Glass Window could not be closed, even with a forced kill.' + #13#10 +
         'The uninstall will continue, but files still in use may cause errors.' + #13#10 +
         'If that happens: open Task Manager, end any "glass" processes, and run the' + #13#10 +
