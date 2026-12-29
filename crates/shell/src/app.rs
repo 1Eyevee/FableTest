@@ -309,6 +309,15 @@ impl App {
         if !file.exists() {
             let _ = std::fs::write(&file, cfg.to_text());
         }
+        // Auto sign-in means the session was never locked, so Windows never
+        // raises the gate by itself: the marker stands while the desktop is
+        // up, and the once-a-second watch raises the gate within a second —
+        // the cover stands over every desktop start, guard restarts included.
+        // A trial run beside the taskbar leaves it alone, and the gate takes
+        // the marker over, with its own pid, when it starts.
+        if !trial && cfg.signin.enabled && !signin::alive() {
+            let _ = std::fs::write(gate_note(), "");
+        }
         let (w, h, k) = win::screen();
         let bar = Glass::new(
             &gfx,
