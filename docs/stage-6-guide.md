@@ -82,7 +82,7 @@ These are built into the design and survive everything else:
 Glass Window is built automatically on GitHub. Every successful build run uploads downloadable **artifacts**:
 `glass-setup` (containing the installer `glass-setup.exe`) and `glass-window`
 (containing the program `glass.exe`). You get the installer from the *Artifacts* section of the
-newest green run on the `stage-5-installer` branch (pull request #5), until the merge. Download `glass-setup.exe` and keep it somewhere you can find it
+newest green run on `main`. Download `glass-setup.exe` and keep it somewhere you can find it
 (Downloads is fine).
 
 ### What Windows will say first (SmartScreen)

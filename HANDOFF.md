@@ -386,9 +386,9 @@ cargo fmt --all --check
    Windows + auto sign-in), 5c (Inno Setup installer), 5d (CI installer compile + bounded smoke checks),
    4e (credential hardening), plus the fast-follows (the guard-restart mutex retry, the autostart
    hardening, the reviewer-fix batch, the bounded smoke waits, and the gate strike counter).
-   Pull request 5 is open against `main`; CI is green on it — run 61: 75 tests, installer
-   compile, and the bounded smoke with the full install-uninstall drill, including the
-   residue clean of the uninstaller's self-delete.
+   All five pull requests are merged into `main` (merge commits e888ff1 through c3e91f5),
+   after three consecutive green CI runs — 75 tests, installer compile, and the bounded
+   smoke with the full install-uninstall drill.
 2. Stage 6 guide: the draft is at `docs/stage-6-guide.md` — nine sections, 37 screenshot spec boxes,
    appendix checklist; the reconciliation pass is merged and every tag was checked against the
    shipped code. Runners can capture windows
@@ -400,9 +400,9 @@ cargo fmt --all --check
    uninstaller drill, and the settings window. The owner must also confirm which `DefaultUserName` their
    Microsoft account accepts — the full email or the short name. Fix what is found, take the screenshots,
    re-run the drill.
-4. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2,
-   then 3, then 4, then 5. Of the fast-follows the audits recorded, all have landed, the gate strike
-   counter included.
+4. ~~Merge everything at the end~~ — **DONE** (owner's go-ahead, 2026-12-29): pull request 1, then 2,
+   then 3, then 4, then 5 are all merged into `main` as merge commits. Of the fast-follows the
+   audits recorded, all have landed, the gate strike counter included.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The
    guide uses pictures from the owner's PC, captured during the access phase.
 
