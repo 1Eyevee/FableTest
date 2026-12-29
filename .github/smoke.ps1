@@ -18,6 +18,17 @@ function Photo($name) {
     $b.Save((Join-Path $out "$name.png"))
 }
 
+# Every wait is bounded (§8.1): a hung process fails the run, never hangs it.
+# Returns the process's exit code.
+function Wait-Exit($p, [int]$ms, [string]$what) {
+    if (-not $p.WaitForExit($ms)) {
+        try { $p.Kill() } catch { }
+        throw "hung: $what did not exit within ${ms}ms"
+    }
+    $p.WaitForExit()
+    return $p.ExitCode
+}
+
 $home_ = Join-Path $env:LOCALAPPDATA 'GlassWindow'
 New-Item -ItemType Directory -Force $home_ | Out-Null
 # These machines have no graphics card, and without one Windows shows black where live glass would be.
@@ -59,7 +70,8 @@ Photo 'launcher'
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
 Start-Sleep 1
 
-Start-Process $exe '--quit' -Wait
+# The asker gives up after a couple of seconds, so 30000ms is generous.
+Wait-Exit (Start-Process $exe '--quit' -PassThru) 30000 'the quit ask' | Out-Null
 Start-Sleep 4
 Photo 'after'
 if (Test-Path $crash) { throw (Get-Content -Raw $crash) }
@@ -72,7 +84,8 @@ Start-Sleep 6
 Get-Process glass | Sort-Object StartTime | Select-Object -First 1 | Stop-Process -Force
 Start-Sleep 6
 if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'The guard did not start it again' }
-Start-Process $exe '--quit' -Wait
+# The guard just started this copy, so the ask gets a longer 60000ms.
+Wait-Exit (Start-Process $exe '--quit' -PassThru) 60000 'the quit ask' | Out-Null
 Start-Sleep 4
 if (Test-Path $note) { throw 'The taskbar was not given back after a crash' }
 
@@ -91,9 +104,8 @@ if (Test-Path $crash) { throw (Get-Content -Raw $crash) }
 if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'Glass Window is not running for the settings check' }
 # The ask must end, and end clean; the window it raises is checked by the picture.
 $settings = Start-Process $exe '--settings' -PassThru
-if (-not $settings.WaitForExit(10000)) { try { $settings.Kill() } catch { }; throw 'The settings ask hung' }
-$settings.WaitForExit()
-if ($settings.ExitCode -ne 0) { throw "The settings ask did not end cleanly (exit $($settings.ExitCode))" }
+$code = Wait-Exit $settings 10000 'the settings ask'
+if ($code -ne 0) { throw "The settings ask did not end cleanly (exit $code)" }
 # A moment for the window to paint before the picture is taken.
 Start-Sleep 3
 Photo 'settings'
@@ -101,8 +113,7 @@ Photo 'settings'
 if ((Get-FileHash "$home_/config.toml").Hash -ne $cfgHash) { throw 'Opening the settings window saved config.toml' }
 # The quit ask closes the window with the rest of the copy and gives the taskbar back.
 $quit = Start-Process $exe '--quit' -PassThru
-if (-not $quit.WaitForExit(10000)) { try { $quit.Kill() } catch { }; throw 'The quit ask hung' }
-$quit.WaitForExit()
+Wait-Exit $quit 10000 'the quit ask' | Out-Null
 Start-Sleep 4
 if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'Glass Window is still running after the settings check' }
 if (Test-Path $note) { throw 'The taskbar was not given back after the settings check' }
@@ -116,22 +127,25 @@ if (Test-Path $note) { throw 'The taskbar was not given back after the settings 
 if (-not ((Get-Content -Raw "$home_/config.toml") -match 'enabled = false')) {
     throw 'The sign-in off switch did not stick; the gate would hang the job'
 }
-$gate = Start-Process $exe '--gate' -Wait -PassThru
-if ($gate.ExitCode -ne 0) { throw 'The gate did not end cleanly with sign-in off' }
+# With sign-in off the gate ends at once, so 30000ms is generous.
+$code = Wait-Exit (Start-Process $exe '--gate' -PassThru) 30000 'the gate ask'
+if ($code -ne 0) { throw 'The gate did not end cleanly with sign-in off' }
 
 # A marker left behind by a crashed gate must not survive the next gate run,
 # even with sign-in off: the desktop would raise a gate that ends at once,
 # over and over. The gate removes it on every way out but a kill.
 '4242' | Set-Content "$home_/gate.txt"
-$gate = Start-Process $exe '--gate' -Wait -PassThru
-if ($gate.ExitCode -ne 0) { throw 'The gate did not end cleanly over a stale marker' }
+# It ends at once over the marker too, so 30000ms is generous.
+$code = Wait-Exit (Start-Process $exe '--gate' -PassThru) 30000 'the gate ask'
+if ($code -ne 0) { throw 'The gate did not end cleanly over a stale marker' }
 if (Test-Path "$home_/gate.txt") { throw 'The gate left its marker behind' }
 
 # The lock ask: `--lock` tells the running copy to raise the gate. With no copy
 # running it waits a couple of seconds for a host window, gives up, and ends at
 # once; it must not hang the job, and must leave nothing behind.
-$lock = Start-Process $exe '--lock' -Wait -PassThru
-if ($lock.ExitCode -ne 0) { throw 'The lock ask did not end cleanly with no copy running' }
+# It waits a couple of seconds for a host window, then gives up, so 30000ms is generous.
+$code = Wait-Exit (Start-Process $exe '--lock' -PassThru) 30000 'the lock ask'
+if ($code -ne 0) { throw 'The lock ask did not end cleanly with no copy running' }
 if (Test-Path "$home_/gate.txt") { throw 'The lock ask left a marker behind with no copy running' }
 
 # ---- The installer and the uninstaller (plan §7/§8) ----
@@ -145,15 +159,6 @@ if (-not (Test-Path $setup)) {
     return
 }
 $setup = (Resolve-Path $setup).Path
-
-function Wait-Exit($p, [int]$ms, [string]$what) {
-    if (-not $p.WaitForExit($ms)) {
-        try { $p.Kill() } catch { }
-        throw "hung: $what did not exit within ${ms}ms"
-    }
-    $p.WaitForExit()
-    return $p.ExitCode
-}
 
 $appDir = Join-Path $env:LOCALAPPDATA 'Programs\GlassWindow'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
