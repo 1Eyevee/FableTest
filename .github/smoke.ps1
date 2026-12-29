@@ -272,6 +272,9 @@ $uninsExe = $uninstall.Trim('"').Trim()
 # clearing any stale file first keeps the dump honest.
 $trace = Join-Path $env:TEMP 'glass-uninstall-trace.txt'
 Remove-Item $trace -ErrorAction SilentlyContinue
+# The uninstall is unattended: the iss keeps config by default and skips its
+# settings question only when this variable is in the environment.
+$env:GLASS_UNATTENDED = '1'
 $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
 $code = Wait-Exit $p 180000 'the silent uninstall'
 # A non-zero exit is not thrown at once: when the uninstall must run elevated it
