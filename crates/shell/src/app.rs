@@ -1,6 +1,7 @@
 //! The program: a menu bar along the top, a dock at the bottom, and the menus they open. One
 //! thread waits for something to happen, changes what it knows, and repaints what that touches.
 use crate::apps::{self, BIN};
+use crate::autostart;
 use crate::desktop;
 use crate::gfx::{rect, Align, Color, Gfx, Pixels, Rect};
 use crate::glass::{Glass, Sheet};
@@ -211,6 +212,13 @@ struct Settings {
     draft: Config,
     /// The row the keyboard stands on, an index into `settings::ROWS`.
     sel: usize,
+    /// Whether glass starts with Windows: the Run key's state, read when the
+    /// window opens and after every flip. It lives in the registry, not in the
+    /// config, so it is never part of the draft.
+    autostart: bool,
+    /// A failure the note line shows — a write to the Run key that did not
+    /// work. The window never ends on it; the next edit clears it.
+    err: String,
 }
 
 /// The app switcher while it is open: a row of large app icons.
@@ -1245,6 +1253,8 @@ impl App {
             glass,
             draft: self.cfg.clone(),
             sel: 0,
+            autostart: autostart::autostart_enabled(),
+            err: String::new(),
         });
         self.paint_settings()?;
         win::focus(self.settings.as_ref().map_or(0, |s| s.glass.hwnd));
@@ -1260,7 +1270,13 @@ impl App {
         };
         let (w, h) = s.glass.size();
         let (rows, save, restart) = settings_parts(w, h);
-        let note = settings_note(&s.draft, &self.cfg, s.sel);
+        // A failure the note line shows wins over the row's hint, until the
+        // next edit clears it.
+        let note = if s.err.is_empty() {
+            settings_note(&s.draft, &self.cfg, s.sel)
+        } else {
+            s.err.clone()
+        };
         s.glass.paint(&self.gfx, |p| {
             p.text(
                 "Settings",
@@ -1287,6 +1303,7 @@ impl App {
                         let on = match row.field {
                             Field::LiveGlass => s.draft.live_glass,
                             Field::SigninEnabled => s.draft.signin.enabled,
+                            Field::Autostart => s.autostart,
                             _ => false,
                         };
                         // A switch: a pill, and a knob that stands at the
@@ -1339,7 +1356,7 @@ impl App {
             }
             p.text(
                 &note,
-                rect(36.0, 326.0, w - 72.0, 18.0),
+                rect(36.0, 380.0, w - 72.0, 18.0),
                 11.5,
                 400,
                 Color::WHITE.alpha(0.65),
@@ -1390,16 +1407,49 @@ impl App {
         if let Some(s) = self.settings.as_mut() {
             let n = settings::ROWS.len() as i32;
             s.sel = (s.sel as i32 + by).rem_euclid(n) as usize;
+            // A note about the row left behind is noise on the row arrived at.
+            s.err.clear();
         }
     }
-    /// Flip the switch of the row the keyboard stands on, when it is one.
+    /// Flip the switch of the row the keyboard stands on, when it is one. The
+    /// start-with-Windows switch is no field of the config: its state lives in
+    /// the Run key, so the flip is written there at once — live, no restart —
+    /// and a write that fails is said in the note line; the window never ends
+    /// on it.
     fn flip_settings(&mut self) {
-        if let (Some(field), Some(s)) = (self.field_at(), self.settings.as_mut()) {
-            match field {
-                Field::LiveGlass => s.draft.live_glass = !s.draft.live_glass,
-                Field::SigninEnabled => s.draft.signin.enabled = !s.draft.signin.enabled,
-                _ => {}
+        let Some(field) = self.field_at() else {
+            return;
+        };
+        match field {
+            Field::Autostart => {
+                let on = autostart::autostart_enabled();
+                match autostart::set_autostart(!on) {
+                    Ok(()) => {
+                        if let Some(s) = self.settings.as_mut() {
+                            s.autostart = !on;
+                            s.err.clear();
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(s) = self.settings.as_mut() {
+                            s.err = format!("could not change start with Windows: {e}");
+                        }
+                    }
+                }
             }
+            Field::LiveGlass => {
+                if let Some(s) = self.settings.as_mut() {
+                    s.draft.live_glass = !s.draft.live_glass;
+                    s.err.clear();
+                }
+            }
+            Field::SigninEnabled => {
+                if let Some(s) = self.settings.as_mut() {
+                    s.draft.signin.enabled = !s.draft.signin.enabled;
+                    s.err.clear();
+                }
+            }
+            _ => {}
         }
     }
     /// Type a character into the text row the keyboard stands on.
@@ -2165,6 +2215,7 @@ fn settings_note(draft: &Config, cfg: &Config, sel: usize) -> String {
         Some(Field::LiveGlass) => "Blur what is behind the glass; off paints plain panels".into(),
         Some(Field::SigninEnabled) => "Whether the sign-in gate stands at boot and on Lock".into(),
         Some(Field::SigninPicture) => "The path of a picture, or empty for a painted circle".into(),
+        Some(Field::Autostart) => "Start Glass Window when you sign in".into(),
         None => String::new(),
     }
 }
@@ -2358,6 +2409,10 @@ mod tests {
             "A painted name — aurora, dusk, moss — or the path of a picture"
         );
         assert!(settings_note(&draft, &cfg, 4).contains("painted circle"));
+        assert!(
+            settings_note(&draft, &cfg, 5).contains("sign in"),
+            "the start-with-Windows row says what it does"
+        );
         assert_eq!(settings_note(&draft, &cfg, 99), "");
     }
 }

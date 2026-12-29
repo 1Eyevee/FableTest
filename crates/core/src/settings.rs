@@ -17,6 +17,9 @@ pub enum Field {
     SigninEnabled,
     /// The account picture for the gate: a path, or empty for a painted circle.
     SigninPicture,
+    /// Start with Windows: not a field of the config — its state lives in the
+    /// Run key, and the window reads and writes it live, without a restart.
+    Autostart,
 }
 
 /// What a row's control is: a line of text the owner types, or a switch.
@@ -35,9 +38,8 @@ pub struct Row {
 }
 
 /// The rows in the order the window shows them. The dock's pins, icon size and
-/// magnification stay where they are — right-click on the dock manages pins —
-/// and milestone 5b adds its start-with-Windows row here, one line.
-pub const ROWS: [Row; 5] = [
+/// magnification stay where they are — right-click on the dock manages pins.
+pub const ROWS: [Row; 6] = [
     Row {
         field: Field::Name,
         label: "Name",
@@ -62,6 +64,11 @@ pub const ROWS: [Row; 5] = [
         field: Field::SigninPicture,
         label: "Sign-in picture",
         kind: Kind::Text,
+    },
+    Row {
+        field: Field::Autostart,
+        label: "Start with Windows",
+        kind: Kind::Toggle,
     },
 ];
 
@@ -94,7 +101,9 @@ impl Changes {
 }
 
 /// What changed between two configs, split by how it applies. Only the fields
-/// the window shows are classified; the dock's fields are not rows of it.
+/// the window shows are classified; the dock's fields are not rows of it, and
+/// `Field::Autostart` is no field of the config at all — its state lives in
+/// the Run key, so it is never part of a diff.
 pub fn changes(old: &Config, new: &Config) -> Changes {
     let mut c = Changes::default();
     if old.name != new.name {
@@ -202,6 +211,7 @@ mod tests {
             Field::LiveGlass,
             Field::SigninEnabled,
             Field::SigninPicture,
+            Field::Autostart,
         ];
         all.sort();
         assert_eq!(shown, all);
