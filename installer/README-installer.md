@@ -46,12 +46,12 @@ lines are **gone**; the whole sequence now lives in `[Code]` at `usUninstall` (b
 any file deletion, so `{app}\glass.exe` still exists):
 
 1. `Exec` `{app}\glass.exe --quit` (the app's own ask; bounded).
-2. **Wait for the process to actually exit** — `WaitForGlassExit(15000)` polls
+2. **Wait for the process to actually exit** — `WaitForGlassExit(QuitProbes)` polls
    `GlassRunning`, which probes `cmd /c tasklist /NH | findstr glass.exe` and reads
    only the exit code (0 = found). No output parsing, no temp files.
 3. Still alive → `taskkill /F /IM glass.exe` — `/IM` matches the image name, so **the
    guard dies with the main process** (it would otherwise restart glass mid-uninstall).
-   Then a bounded 5 s confirmation wait.
+   Then a bounded confirmation wait (`KillProbes` probes, about 6 s).
 4. Still alive after the force → **loud `MsgBox`** ("could not be closed… end any glass
    processes and run the uninstaller again") — the uninstall proceeds only with an
    explicit warning, never silently; Inno's own file-in-use handling catches the rest.
@@ -117,9 +117,11 @@ Standard Inno 6.x constructs, but none compiled. If `iscc` fails on the first CI
 7. `RegQueryStringValue` / `RegDeleteValue` (marker read/delete) — if `RegDeleteValue`
    is absent: skip the delete; the marker is removed by Inno's uninstall undo anyway,
    and a stale marker can only re-trigger the wizard on a *repair* (harmless, visible).
-8. `GetTickCount` / `IntToStr` / `AnsiSameText` / `ParamStr`-in-uninstaller /
-   `WizardSilent` — all long-standing Inno Pascal primitives; if any fails, the
-   affected piece degrades as per items 4–7.
+8. `IntToStr` / `ParamStr`-in-uninstaller / `WizardSilent` — all long-standing
+   Inno Pascal primitives; if any fails, the affected piece degrades as per items
+   4–7. The earlier risk list also named `GetTickCount` and `AnsiSameText`; both
+   are gone from the script (Pascal Script has no clock, and the case-insensitive
+   compare was replaced by `Pos(UpperCase(...))`).
 9. `tasklist /NH | findstr glass.exe` probe — verified by reasoning (findstr exit 0 =
    found, 1 = not; no filter means no INFO line; `/NH` suppresses the header). If the
    probe misbehaves on the runner, the fallback is the WMI/PowerShell probe or simply

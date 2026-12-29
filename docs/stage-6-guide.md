@@ -456,9 +456,10 @@ renamed over the old one in one step — so the gate, which re-reads the config 
 it is raised, never sees half a file.
 
 **Apply and restart** is worth understanding before you press it. It saves, then ends
-the program on purpose with a dedicated exit code (3), so the guard can tell a
-settings restart apart from a crash (which ends 1). But the guard restarts the
-program on *any* code but 0, and it does not treat a settings restart kindly forever:
+the program on purpose with a dedicated exit code (3). A crash ends non-zero as
+well — 101 for a panic, 1 for an error return — so the guard cannot tell a settings
+restart apart from one; it restarts the program on *any* code but 0, and it does not
+treat a settings restart kindly forever:
 a run that ends inside 60 seconds of healthy uptime counts toward the quick-crash
 count, and **three quick ends in a row make the guard give up for good** — the
 taskbar comes back and Glass Window stays off until you launch it yourself from the

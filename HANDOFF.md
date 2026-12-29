@@ -223,9 +223,10 @@ documents the contract and the audit fixes.
 
 Uninstall runs in one fixed order, before any file is deleted:
 
-1. `glass.exe --quit` (bounded), then wait up to 15 seconds for the process to end;
-2. still alive: `taskkill /F /IM glass.exe` — the guard dies with it — then a 5-second
-   confirmation wait;
+1. `glass.exe --quit` (bounded), then wait up to ~15 seconds for the process to end
+   (100 probes);
+2. still alive: `taskkill /F /IM glass.exe` — the guard dies with it — then a ~6-second
+   confirmation wait (40 probes);
 3. still alive: a loud warning, and the uninstall proceeds only with that warning;
 4. `--restore` (the taskbar back);
 5. `--autologon off`;
@@ -336,7 +337,8 @@ target\release\glass.exe --gate      raises the sign-in gate as its own window
 target\release\glass.exe --settings  opens the settings window of the running copy
 target\release\glass.exe --set-credential  asks for a new Glass password, typed twice
 target\release\glass.exe --autostart on|off|status  start glass with Windows (status: 0 = on)
-target\release\glass.exe --autologon status|off|set  auto sign-in; off and set need elevation;
+target\release\glass.exe --autologon status|off|set  auto sign-in; set needs elevation; off clears
+                                                     when elevated, warns otherwise;
                                                      Microsoft account: the email is the name
 ```
 

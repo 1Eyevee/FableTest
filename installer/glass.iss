@@ -105,7 +105,7 @@ Type: files; Name: "{localappdata}\{#MyDataDir}\gate.cred.tmp"
 
 const
   { Bounded waits as probe counts, not milliseconds: Pascal Script has no clock
-    and no Sleep, and each probe spawns a small tasklist that itself takes
+    to measure against, and each probe spawns a small tasklist that itself takes
     roughly 100-300 ms, so 100 probes is about a 15 s graceful budget and 40
     probes about a 6 s confirmation budget. Bounded either way - the uninstall
     cannot hang. }
@@ -134,6 +134,7 @@ function GlassRunning: Boolean;
 var
   RC: Integer;
 begin
+  RC := 0;
   Exec(ExpandConstant('{cmd}'),
     '/c tasklist /NH | findstr {#MyAppExeName}',
     '', SW_HIDE, ewWaitUntilTerminated, RC);
@@ -225,8 +226,8 @@ begin
 
   { 5. clear auto sign-in (5b: deletes the four Winlogon values if present; needs
        admin — the uninstall is elevated when the install was). A non-zero exit
-       (e.g. non-elevated uninstall that never set it) is deliberately ignored:
-       there is nothing to clear in that case. }
+       (e.g. a clear that itself failed while elevated) is deliberately ignored:
+       the loud probe below is what catches a password that survived. }
   RC := 0;
   Exec(Exe, '--autologon off', '', SW_HIDE, ewWaitUntilTerminated, RC);
 

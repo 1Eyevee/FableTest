@@ -169,7 +169,14 @@ $startMenus = @(
     (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Glass Window\$lnkName"),
     (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Glass Window\$lnkName")
 )
-$deskLnk = Join-Path ([Environment]::GetFolderPath('Desktop')) $lnkName
+# An elevated install may place the desktop icon somewhere the user's own desktop
+# path does not reach (the common desktop is the usual suspect, and its shortcuts
+# show on every desktop anyway), so probe the candidates like the Start Menu above.
+$deskDirs = @(
+    [Environment]::GetFolderPath('Desktop'),
+    [Environment]::GetFolderPath('CommonDesktopDirectory')
+) | Where-Object { $_ } | Select-Object -Unique
+$deskLnks = @($deskDirs | ForEach-Object { Join-Path $_ $lnkName })
 # Inno writes the entry under HKCU when the install ran without elevation and under
 # HKLM when it ran elevated, so both hives are probed.
 $uninstallKeys = @(
@@ -186,7 +193,12 @@ if ($code -ne 0) { throw "the silent install exited with $code" }
 # What the install left behind: the files, the shortcuts, the Run value, the entry.
 if (-not (Test-Path "$appDir\glass.exe")) { throw 'the installed glass.exe is missing' }
 if (-not ($startMenus | Where-Object { Test-Path $_ })) { throw 'the Start Menu shortcut is missing' }
-if (-not (Test-Path $deskLnk)) { throw 'the desktop shortcut is missing' }
+if (-not ($deskLnks | Where-Object { Test-Path $_ })) {
+    $seen = ($deskDirs | ForEach-Object {
+        "$_ => " + ((Get-ChildItem $_ -Filter *.lnk -ErrorAction SilentlyContinue).Name -join ', ')
+    }) -join ' | '
+    throw "the desktop shortcut is missing (desktop folders: $seen)"
+}
 $run = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow
 if (-not $run) { throw 'the Run value is missing' }
 if ($run.Trim('"') -notlike '*glass.exe') { throw "the Run value does not point at glass.exe: $run" }
@@ -233,7 +245,7 @@ if ($code -ne 0) { throw "the silent uninstall exited with $code" }
 # program folder are gone; config.toml and gate.cred are kept; no glass is running.
 if ((Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow) { throw 'the Run value survived the uninstall' }
 if ($startMenus | Where-Object { Test-Path $_ }) { throw 'a Start Menu shortcut survived the uninstall' }
-if (Test-Path $deskLnk) { throw 'the desktop shortcut survived the uninstall' }
+if ($deskLnks | Where-Object { Test-Path $_ }) { throw 'the desktop shortcut survived the uninstall' }
 if (Test-Path $note) { throw 'taskbar.txt survived the uninstall' }
 if (-not (Test-Path $cfg)) { throw 'the uninstall removed config.toml; the default policy keeps it' }
 if (-not ((Get-Content -Raw $cfg) -match 'ci-sentinel')) { throw 'the uninstall rewrote config.toml' }
