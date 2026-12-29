@@ -77,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. Milestones 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration). |
+| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine) done, 4b (credential) done, 4c (gate window) in progress, 4d (lock integration) to come. |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
@@ -93,10 +93,13 @@ crates/core    everything decided without asking Windows; unit-tested, runs on a
   guard.rs     the guard's rule: when to restart after a crash
   launcher.rs  the launcher grid: where each icon stands; which apps a query keeps
   search.rs    search: how well a name matches; a safe parser for sums
+  signin.rs    the gate: its state machine (tries, cooldown), its layout, the masked field
   taskbar.rs   the note written before the taskbar is hidden
   time.rs      the menu bar clock
 crates/shell   the Windows program
   main.rs      options, single instance, the guard process, crash file
+  auth.rs      the Glass password: a salted PBKDF2-SHA256 hash in gate.cred, checked
+               with a constant-time compare; the account name and picture for the gate
   app.rs       the bar, the dock, the desktop, the launcher, the search field, the control
                panel, the app switcher, the notifications, and the loop that ties them together
   desktop.rs   the desktop files, the painted wallpapers, and putting the real desktop below us
