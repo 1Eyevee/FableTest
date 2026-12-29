@@ -1,0 +1,69 @@
+//! Settings: one TOML file. Anything missing or unreadable falls back to its default.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// The name of your system, shown in the logo menu.
+    pub name: String,
+    pub dock: Dock,
+    /// `false` paints plain tinted panels; for PCs without a graphics card.
+    pub live_glass: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dock {
+    /// Full paths of the programs kept in the dock, in order.
+    pub pins: Vec<String>,
+    /// Icon size at rest, in units of 1/96 inch.
+    pub icon: f32,
+    pub magnify: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            name: crate::APP.into(),
+            dock: Dock::default(),
+            live_glass: true,
+        }
+    }
+}
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            pins: vec![r"C:\Windows\explorer.exe".into()],
+            icon: 48.0,
+            magnify: true,
+        }
+    }
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Config {
+        let mut c: Config = toml::from_str(text).unwrap_or_default();
+        c.dock.icon = if c.dock.icon.is_finite() {
+            c.dock.icon.clamp(24.0, 96.0)
+        } else {
+            48.0
+        };
+        c
+    }
+    pub fn to_text(&self) -> String {
+        toml::to_string_pretty(self).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bad_files_fall_back_and_good_ones_round_trip() {
+        assert_eq!(Config::parse("not toml ["), Config::default());
+        assert_eq!(Config::parse("[dock]\nicon = 9000.0").dock.icon, 96.0);
+        let mut c = Config::default();
+        c.dock.pins.push(r"C:\Apps\notes.exe".into());
+        assert_eq!(Config::parse(&c.to_text()), c);
+    }
+}
