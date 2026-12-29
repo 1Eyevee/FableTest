@@ -6,6 +6,15 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Media::Audio::Endpoints::{
+    IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
+};
+use windows::Win32::Media::Audio::{
+    eMultimedia, eRender, AUDIO_VOLUME_NOTIFICATION_DATA, IMMDeviceEnumerator, MMDeviceEnumerator,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -34,6 +43,9 @@ pub enum Ev {
     Controls,
     /// A notification was asked for, from `glass --notify`.
     Notify,
+    /// The volume of the default playback endpoint changed: the level, 0 to 100,
+    /// and whether the endpoint is muted.
+    Volume(u8, bool),
     /// One of our windows lost the keyboard.
     Inactive(isize),
     Timer,
@@ -53,7 +65,7 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 8]> = const { Cell::new([0; 8]) };
+    static IDS: Cell<[u32; 9]> = const { Cell::new([0; 9]) };
 }
 
 /// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
@@ -97,7 +109,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab, volume] = IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -145,6 +157,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == launcher && launcher != 0 => push(Ev::Launcher),
         _ if m == controls && controls != 0 => push(Ev::Controls),
         _ if m == notify && notify != 0 => push(Ev::Notify),
+        _ if m == volume && volume != 0 => push(Ev::Volume(w.0 as u8, l.0 != 0)),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)
@@ -172,6 +185,9 @@ fn controls_message() -> u32 {
 fn notify_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopNotify")) }
 }
+fn volume_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopVolume")) }
+}
 
 pub fn register() -> Result<()> {
     unsafe {
@@ -185,6 +201,7 @@ pub fn register() -> Result<()> {
             controls_message(),
             notify_message(),
             alttab_message(),
+            volume_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -503,4 +520,72 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         TAB_HELD.store(false, Ordering::SeqCst);
     }
     unsafe { CallNextHookEx(None, n, w, l) }
+}
+
+// ---- Volume ----
+
+/// The window the volume thread tells, and the message it is sent; set before the thread starts.
+static VOL_HOST: AtomicIsize = AtomicIsize::new(0);
+static VOL_MSG: AtomicU32 = AtomicU32::new(0);
+
+/// A thread of its own that watches the volume of the default playback endpoint: when it
+/// changes, the host hears about it and the pop-up is shown. The thread stays for the life
+/// of the program, as the COM apartment and the registration live with it.
+pub fn volume(host: isize) -> Result<()> {
+    VOL_HOST.store(host, Ordering::SeqCst);
+    VOL_MSG.store(volume_message(), Ordering::SeqCst);
+    std::thread::Builder::new()
+        .name("volume".into())
+        .spawn(volume_watch)
+        .map_err(|_| Error::from_thread())?;
+    Ok(())
+}
+
+/// Hears a volume change on the volume thread and tells the host window.
+#[implement(IAudioEndpointVolumeCallback)]
+struct VolumeNotify;
+
+impl IAudioEndpointVolumeCallback_Impl for VolumeNotify_Impl {
+    fn OnNotify(&self, pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        if pnotify.is_null() {
+            return Ok(());
+        }
+        let data = unsafe { &*pnotify };
+        let level = (data.fMasterVolume * 100.0).clamp(0.0, 100.0).round() as u8;
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd(VOL_HOST.load(Ordering::SeqCst))),
+                VOL_MSG.load(Ordering::SeqCst),
+                WPARAM(level as usize),
+                LPARAM(data.bMuted.as_bool() as isize),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn volume_watch() {
+    // The callback is delivered on this thread's COM apartment.
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        return;
+    }
+    let Ok(enumerator) = (unsafe {
+        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+    }) else {
+        return;
+    };
+    let Ok(device) = (unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) }) else {
+        return;
+    };
+    let Ok(endpoint) = (unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }) else {
+        return;
+    };
+    let notify: IAudioEndpointVolumeCallback = VolumeNotify.into();
+    if unsafe { endpoint.RegisterControlChangeNotify(&notify) }.is_err() {
+        return;
+    }
+    // Stay here: the apartment and the registration live as long as this thread does.
+    loop {
+        std::thread::park();
+    }
 }

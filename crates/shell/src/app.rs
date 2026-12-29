@@ -169,12 +169,13 @@ struct Notice {
 }
 
 /// The volume pop-up: a glass overlay that appears when volume changes.
-#[allow(dead_code)]
 struct VolumePopUp {
     glass: Glass,
     /// The volume level, 0 to 100.
     level: u8,
-    /// When it was shown, for fading.
+    /// Whether the endpoint is muted.
+    muted: bool,
+    /// When it was last shown or changed, for fading.
     at: std::time::Instant,
 }
 
@@ -1286,21 +1287,22 @@ impl App {
     }
 
     /// Show the volume pop-up: a glass overlay with a volume bar.
-    #[allow(dead_code)]
-    fn show_volume(&mut self, level: u8) -> Result<()> {
+    fn show_volume(&mut self, level: u8, muted: bool) -> Result<()> {
         let k = self.bar.scale;
         let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
         self.volume = Some(VolumePopUp {
             glass,
             level,
+            muted,
             at: std::time::Instant::now(),
         });
         self.place_volume()?;
-        win::focus(self.volume.as_ref().map_or(0, |v| v.glass.hwnd));
+        // Show the pop-up without taking the keyboard from whatever is open.
+        let hwnd = self.volume.as_ref().map_or(0, |v| v.glass.hwnd);
+        win::show(hwnd, true);
         Ok(())
     }
     /// Size and place the volume pop-up, then paint it.
-    #[allow(dead_code)]
     fn place_volume(&mut self) -> Result<()> {
         const EDGE: f32 = 16.0;
         const W: f32 = 200.0;
@@ -1322,8 +1324,7 @@ impl App {
         }
         self.paint_volume()
     }
-    /// Paint the volume pop-up: a bar and the percentage.
-    #[allow(dead_code)]
+    /// Paint the volume pop-up: a bar and the percentage, or that it is muted.
     fn paint_volume(&self) -> Result<()> {
         let Some(v) = &self.volume else {
             return Ok(());
@@ -1336,11 +1337,16 @@ impl App {
             let y = (h - BAR_H) / 2.0;
             // Background bar.
             p.fill(rect(x, y, BAR_W, BAR_H), 8.0, Color::WHITE.alpha(0.15));
-            // Filled part.
-            let fill = (v.level as f32 / 100.0) * BAR_W;
+            // Filled part: nothing at all when muted.
+            let shown = if v.muted { 0 } else { v.level };
+            let fill = (shown as f32 / 100.0) * BAR_W;
             p.fill(rect(x, y, fill, BAR_H), 8.0, Color::WHITE.alpha(0.6));
-            // Percentage text.
-            let text = format!("{}%", v.level);
+            // The level, or that it is muted.
+            let text = if v.muted {
+                "Muted".to_string()
+            } else {
+                format!("{}%", v.level)
+            };
             p.text(
                 &text,
                 rect(x, y + BAR_H + 8.0, BAR_W, 20.0),
@@ -1627,6 +1633,10 @@ impl App {
                 // Click on a notification dismisses it.
                 self.notices.retain(|n| n.glass.hwnd != h);
             }
+            Ev::Down(h, _, _, _) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
+                // A click on the volume pop-up puts it away.
+                self.volume = None;
+            }
             // The Windows key was tapped, Alt+Tab was pressed, or the launcher was asked for.
             Ev::WinKey => self.open_find()?,
             Ev::AltTab => self.open_switcher()?,
@@ -1635,6 +1645,20 @@ impl App {
             Ev::Notify => {
                 let (title, body) = notify_payload();
                 self.post_notice(&title, &body)?;
+            }
+            // The volume of the sound endpoint changed: show the pop-up, or move the
+            // one that is already there and start its fade again.
+            Ev::Volume(level, muted) => {
+                if self.volume.is_some() {
+                    if let Some(v) = self.volume.as_mut() {
+                        v.level = level;
+                        v.muted = muted;
+                        v.at = std::time::Instant::now();
+                    }
+                    self.paint_volume()?;
+                } else {
+                    self.show_volume(level, muted)?;
+                }
             }
             Ev::Timer => {
                 if !self.trial {
@@ -1651,6 +1675,14 @@ impl App {
                     if !self.notices.is_empty() {
                         self.place_notices()?;
                     }
+                }
+                // The volume pop-up fades a few seconds after the last change.
+                if self
+                    .volume
+                    .as_ref()
+                    .is_some_and(|v| v.at.elapsed() >= std::time::Duration::from_secs(3))
+                {
+                    self.volume = None;
                 }
                 // The desktop files can change while we are not looking.
                 let mut changed = false;
@@ -1695,6 +1727,9 @@ impl App {
                 self.launch = None;
                 if self.find.is_some() {
                     self.place_find()?;
+                }
+                if self.volume.is_some() {
+                    self.place_volume()?;
                 }
                 self.take_screen();
             }
@@ -1770,11 +1805,11 @@ fn web(phrase: &str) -> String {
 pub fn run(trial: bool) -> Result<()> {
     win::register()?;
     let host = win::host(true)?;
+    // A thread of its own watches the volume of the sound endpoint.
+    win::volume(host)?;
     // A thread of its own watches the Windows key, but only when we are in charge of the screen.
     if !trial {
         win::hook(host)?;
-    } else {
-        let _ = host;
     }
     let mut app = App::new(trial)?;
     let mut msg = MSG::default();
