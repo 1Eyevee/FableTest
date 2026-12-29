@@ -21,7 +21,10 @@ function Photo($name) {
 $home_ = Join-Path $env:LOCALAPPDATA 'GlassWindow'
 New-Item -ItemType Directory -Force $home_ | Out-Null
 # These machines have no graphics card, and without one Windows shows black where live glass would be.
-"live_glass = false" | Set-Content "$home_/config.toml"
+# Sign-in is ON by default, and since 5b the desktop writes a gate marker on every start —
+# seed it OFF here too, or the gate covers the photo pass and outlives the --quit below.
+# The rewrite at the gate section makes this second term a no-op from there on.
+"live_glass = false`n[signin]`nenabled = false" | Set-Content "$home_/config.toml"
 $note = "$home_/taskbar.txt"
 $crash = "$home_/crash.txt"
 
@@ -150,7 +153,7 @@ if (-not ($startMenus | Where-Object { Test-Path $_ })) { throw 'the Start Menu 
 if (-not (Test-Path $deskLnk)) { throw 'the desktop shortcut is missing' }
 $run = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow
 if (-not $run) { throw 'the Run value is missing' }
-if ($run -notlike '*glass.exe') { throw "the Run value does not point at glass.exe: $run" }
+if ($run.Trim('"') -notlike '*glass.exe') { throw "the Run value does not point at glass.exe: $run" }
 $uninstall = $null
 foreach ($k in $uninstallKeys) {
     $s = (Get-ItemProperty $k -ErrorAction SilentlyContinue).UninstallString
@@ -158,8 +161,9 @@ foreach ($k in $uninstallKeys) {
 }
 if (-not $uninstall) { throw 'no uninstall entry found' }
 # The silent install must not set auto sign-in (§6.2): the Winlogon switch stays absent.
-if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue).AutoAdminLogon) {
-    throw 'the silent install set auto sign-in'
+$winlogon = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue
+foreach ($v in 'AutoAdminLogon', 'DefaultPassword') {
+    if ($winlogon -and $winlogon.PSObject.Properties[$v]) { throw "auto sign-in is configured on the runner: $v is present" }
 }
 
 # The installed copy runs like the one above: up, no crash, the taskbar hidden, and

@@ -38,6 +38,7 @@ jobs:
             $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
           }
           iscc installer\glass.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with exit code $LASTEXITCODE" }
           if (-not (Test-Path installer\glass-setup.exe)) { throw 'iscc did not produce installer\glass-setup.exe' }
       - uses: actions/upload-artifact@v4
         with:

@@ -1,4 +1,4 @@
-Warning: install Glass Window as the user who will run it.
+﻿Warning: install Glass Window as the user who will run it.
 
 If Windows asks for DIFFERENT administrator credentials at the elevation prompt,
 the program files and the "start with Windows" entry go into that other user's
