@@ -110,8 +110,9 @@ appears for small programs that are not commercially signed. Click **More info**
 3. **The elevation choice.** Windows may offer to run the installer *elevated* (as
    administrator). Two honest options:
    - **Do not elevate** — everything still installs and works. The one thing you lose is
-     the *automatic sign-in* option (section 5), which needs administrator rights. You can
-     set that up later.
+     the *automatic sign-in* step: the wizard does not offer it at all without elevation
+     (step 6 below). You can set it up later; section 5 explains the flag and why it
+     needs admin.
    - **Elevate** — needed only if you want automatic sign-in at boot set up during
      install.
 4. **The warning page.** Whatever you choose, the wizard shows a short warning
@@ -137,23 +138,30 @@ appears for small programs that are not commercially signed. Click **More info**
 5. The installer copies the program, creates a **Start Menu folder "Glass Window"** with
    the app inside, and puts a **"Glass Window" shortcut on your desktop**. It also writes
    the **"start with Windows" entry** — Glass Window starts by itself whenever you sign
-   in. That entry is on by default; section 4 and section 8 explain how to turn it off.
-6. **The automatic sign-in step (optional, elevated installs only).** If the install ran
-   elevated, the wizard offers a checkbox to set up automatic sign-in at boot — the
-   feature that makes Windows log you in by itself so the glass gate is the first thing
-   you see. The checkbox carries the full warning, and it is worth reading once:
+   in. That entry is on by default; section 5 and section 8 explain how to turn it off.
+6. **The automatic sign-in step (optional, elevated installs only, unticked by
+   default).** If — and only if — the install ran elevated, the wizard shows an extra
+   step: a checkbox to set up automatic sign-in at boot, the feature that makes
+   Windows log you in by itself so the glass gate is the first thing you see.
+   **The checkbox starts out unticked** — nothing is set up unless you tick the box
+   yourself; that tick is your opt-in, and it is deliberate. The checkbox carries
+   the full warning, and it is worth reading once:
 
    > Automatic sign-in stores your Windows password **in plain text** in the registry,
    > where anything running as you — and, on a network, other machines — can read it.
    > The safer alternative is Microsoft's own free **Sysinternals Autologon** tool, which
    > stores the password encrypted. You may skip this and set it up later.
 
-   If you tick the box, the installer opens a **console window** and asks for your account
-   name and your password, **twice**. Nothing you type is echoed to the screen (the
-   typing is invisible — that is normal), and the password is never written to any file,
-   log or command line by the installer; the installer only starts the program that asks.
-   If something goes wrong (a typo, a mismatch), the wizard says so plainly and tells you
-   how to retry: run `glass.exe --autologon set` from a terminal yourself.
+   If you tick the box, the installer opens a **console window** that asks for your
+   account name — your current Windows name is offered as the default, and for a
+   Microsoft account the name is usually the **full email address**, not the local
+   profile name — and then your password, **twice**. Nothing you type is echoed to
+   the screen (the typing is invisible — that is normal), and the password is never
+   written to any file, log or command line by the installer; the installer only
+   starts the program that asks. If something goes wrong (a typo, a mismatch), the
+   wizard says so plainly and tells you how to retry: run
+   `glass.exe --autologon set` yourself from an **elevated** terminal (section 5
+   explains the flag and its siblings).
 
 > **📷 S05 · auto sign-in task page** — *Screen: the installer wizard. State: the page
 > with the "automatic sign-in" checkbox and its warning text. Moment: during install,
@@ -410,8 +418,10 @@ The window shows five fields, in this order:
 | sign-in `enabled` | Whether the gate exists at all | **live** — and the gate re-reads the settings each time it is raised, so the next gate sees it too |
 | sign-in `picture` | The path of the picture on the gate | **live**, same as above |
 
-Plus, from milestone 5b *[TBC:5b]*, a **Start with Windows** toggle for the Run entry the
-installer writes.
+Plus, when this window lands, a **Start with Windows** toggle for the Run entry the
+installer writes is planned to join the fields above; until then that entry is
+switched from a terminal with `glass.exe --autostart on|off|status` (section 5
+explains the words and what they do).
 
 The window behaves like the launcher: it takes the keyboard when raised, Tab and the
 arrow keys move between rows, typing edits the focused row, **Enter saves**, **Escape
@@ -471,7 +481,10 @@ gate.
 
 ### Auto sign-in at boot — how it works
 
-With automatic sign-in set up (section 2, step 6), a boot looks like this:
+Auto sign-in is never set up unless you asked for it: the installer offers the step
+only on an elevated install, and its checkbox starts out unticked (section 2,
+step 6); the terminal flag refuses to write anything without admin (below). With
+it set up, a boot looks like this:
 
 1. The PC starts; Windows loads. No password prompt — Windows logs you in by itself,
    using the four values the installer wrote under
@@ -505,14 +518,43 @@ password encrypted (in the LSA secret) instead of in plain text. If the plain-te
 troubles you, set auto sign-in up with Autologon instead and leave Glass Window's
 `--autologon` alone — the gate and the Run entry work exactly the same either way.
 
-### How to turn auto sign-in off
+### The two flags from a terminal
 
-- From a terminal, **elevated**: `glass.exe --autologon off` — deletes the four values.
-  (Without admin it says so and exits with an error; it never half-clears.) *[TBC:5b —
-  the flag and its wording land with milestone 5b; the `--help` list does not show it
-  yet.]*
-- The settings window will show the status and offer a turn-off *[TBC:5b]*.
-- Uninstalling removes all four values as well (section 7).
+Both switches ship as flags — both are in the `--help` list, and both print what
+they did.
+
+**`glass.exe --autostart on|off|status`** — the "start with Windows" Run entry
+(section 2, step 5). It lives under your own user, so it never needs admin:
+
+- `on` and `off` write or remove the entry, then print "start with Windows is
+  on/off." and exit 0 (a failure to write the Run key says so and exits 1).
+- `status` prints `on` or `off` and exits **0 when on, 1 when off** — the same
+  trick as `--credential-status`, so a script can ask without parsing words.
+
+**`glass.exe --autologon status|off|set`** — the Winlogon values above. Reading
+needs no admin; setting and clearing do:
+
+- `status` prints "auto sign-in is off." or "auto sign-in is on for …" and exits
+  **0 when on, 1 when off**. It never reads, carries, or prints the password.
+- `set` needs an **elevated** prompt. Not elevated: it says so, exits **1**, and
+  has written nothing. Elevated: it prints the plain-text warning — and the
+  Microsoft-account note (the name is usually the **full email address**, not the
+  local profile name) and the Sysinternals Autologon alternative — then asks for
+  the account name (your current name is the default) and the password twice,
+  echo off, and writes the four values **switch last**, so a failure half-way
+  leaves auto sign-in off. Mismatched or empty passwords: nothing is set, exit 1.
+- `off` is gentle and idempotent — it is built so the uninstaller can call it
+  without failing the uninstall: auto sign-in was never set → "nothing to
+  remove," exit 0, nothing written; set but the prompt is not elevated → a
+  warning on stderr telling you to re-run elevated, exit 0, nothing changed; set
+  and elevated → the four values are deleted, exit 0 (a delete that itself fails
+  says so and exits 1). It never half-clears.
+
+Any other word after either flag — including the wrong case (`ON`) or a word that
+belongs to the other flag — prints the usage line and exits **2**.
+
+Uninstalling clears the auto sign-in values too — when it ran elevated; a
+non-elevated uninstall warns loudly instead (section 7).
 
 Three known wrinkles, all from Microsoft's own documentation, all harmless:
 
@@ -520,7 +562,7 @@ Three known wrinkles, all from Microsoft's own documentation, all harmless:
   sign-in simply stops, and you sign in as usual. Glass Window still starts (the Run
   entry does not depend on it), so the desktop is never left uncovered by choice.
 - An interactive logon by a *different* user can rewrite `DefaultUserName`. Fix: re-run
-  `glass.exe --autologon set`.
+  `glass.exe --autologon set` from an elevated prompt.
 - A machine policy that defines a logon banner disables automatic logon. Nothing to do —
   sign in as usual.
 
@@ -594,8 +636,16 @@ file is touched.** The whole sequence runs *before* deletion, in one place:
    you to end any glass processes and run the uninstaller again. It never deletes silently
    over a process it could not close.
 5. `glass.exe --restore` — the taskbar back, whatever happened in steps 1–4.
-6. `glass.exe --autologon off` — the four auto sign-in values cleared (ignored if auto
-   sign-in was never set — there is nothing to clear, and that is not an error).
+6. `glass.exe --autologon off` — the four auto sign-in values cleared, **when the
+   uninstaller can reach them**. This step never fails the uninstall: auto sign-in
+   was never set → "nothing to remove," exit 0, and that is not an error; set but
+   the uninstall ran without elevation → the flag warns on stderr and changes
+   nothing, exit 0. The uninstaller then **probes the Winlogon key for a leftover
+   `DefaultPassword`** — and if one is still standing, auto sign-in could not be
+   cleared, and it **says so loudly**: a message box telling you auto sign-in is
+   still configured and how to clear it — re-run the uninstall elevated, or run
+   `glass.exe --autologon off` from an admin prompt. Only an elevated uninstall
+   can clear the machine-wide keys.
 7. **The keep-or-wipe question** (below), then the transient files.
 
 ### What is kept, and what is removed
@@ -615,7 +665,9 @@ again next month, and your settings and your password are exactly where you left
   the licence copy);
 - the Start Menu folder and the desktop shortcut;
 - the "start with Windows" Run value and the uninstall entry itself;
-- the four auto sign-in values (step 6);
+- the four auto sign-in values — **on an elevated uninstall**, which alone can
+  reach the machine-wide keys; a non-elevated uninstall leaves them standing and
+  warns loudly instead (step 6);
 - the transient runtime files — `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt` —
   because they are runtime state, not settings, and a stale `gate.txt` would make a
   reinstall raise the gate forever.
@@ -734,8 +786,9 @@ They run inside the same Windows host process, so there is one icon to show. Kno
 limitation.
 
 **How do I stop Glass Window starting at login?**
-Turn the "start with Windows" toggle off in the settings window *[TBC:5b]*, or run
-`glass.exe --autostart off` from a terminal. Uninstalling removes the entry either way.
+Run `glass.exe --autostart off` from a terminal — it removes the "start with
+Windows" entry, and needs no admin. `--autostart status` tells you whether the
+entry is on (exit 0 = on, 1 = off). Uninstalling removes the entry either way.
 
 **How do I see what version I have?**
 `glass.exe --version` prints the name and version.
@@ -743,9 +796,9 @@ Turn the "start with Windows" toggle off in the settings window *[TBC:5b]*, or r
 **What is the full list of commands?**
 `glass.exe --help` — the program prints its own list: `(nothing)`, `--try`, `--quit`,
 `--restore`, `--search`, `--launcher`, `--controls`, `--gate`, `--lock`, `--notify`,
-`--set-credential`, `--credential-status`, `--auth-check`, `--version`. (The settings,
-start-with-Windows and auto sign-in flags — `--settings`, `--autostart`, `--autologon` —
-join this list with milestones 5a/5b *[TBC:5a]* *[TBC:5b]*.)
+`--set-credential`, `--credential-status`, `--auth-check`, `--autostart on|off|status`,
+`--autologon status|off|set`, `--version`. (The settings flag — `--settings` — joins
+this list with milestone 5a *[TBC:5a]*.)
 
 **Where does everything live?**
 `%LOCALAPPDATA%\GlassWindow\` — `config.toml` (settings), `gate.cred` (the Glass password
@@ -813,10 +866,26 @@ reinstall afterwards if you want the machine left with Glass Window in place.
   rows, Enter/Escape behaviour, the "Settings…" menu row, `--settings`): written from
   `docs/stage-5-plan.md` §4. The real 5a UI may differ in layout and wording; reconcile
   against the shipped window.
-- **[TBC:5b]** — `--autostart on|off|status`, `--autologon set|status|off`, the Start with
-  Windows toggle row, the auto sign-in console wording (S06): written from plan §5 and
-  `installer/README-installer.md`. None of these flags are in `crates/shell/src/main.rs`
-  `HELP` yet; reconcile against the shipped 5b.
+- **[TBC:5b] — resolved against the shipped 5b** (`crates/shell/src/main.rs` HELP +
+  CLI dispatch and `crates/shell/src/autostart.rs`): `--autostart on|off|status` and
+  `--autologon status|off|set` are in `HELP`, and the guide now documents the real
+  behaviour — `status` exits 0 when on / 1 when off (password never read or printed);
+  an unknown word, wrong case, or a word from the other flag prints usage and exits 2;
+  `set` refuses non-elevated with exit 1 and writes nothing; `off` is idempotent —
+  nothing configured exits 0, configured-but-not-elevated warns on stderr and still
+  exits 0, configured-and-elevated clears the four values. The Start with Windows
+  toggle row did **not** ship with 5b: it belongs to the settings window (5a, still
+  being built), so the guide says so and points at `--autostart` meanwhile. The
+  console wording (S06) matches `set_autologon` in `main.rs`: the plain-text +
+  Authenticated Users warning, the Microsoft-account email note, the Sysinternals
+  alternative, the account-name default, and the password typed twice with echo off.
+- **Installer facts updated from the main-tree installer rework (owner instruction,
+  stage 6):** the auto sign-in task is offered **only on an elevated install** and is
+  **unchecked by default** — the owner opts in via the wizard checkbox (section 2,
+  step 6); and the uninstaller now **probes HKLM Winlogon for a leftover
+  `DefaultPassword`** and shows a loud warning when a non-elevated uninstall could
+  not clear auto sign-in (section 7, step 6). Sections 2, 5 and 7 describe this;
+  nothing else about the installer was added beyond what the guide already had.
 - **Contradictions found while drafting** (resolved in the guide as marked):
   1. `docs/stage-4-signin-plan.md` §6.3 says "Escape does nothing — there is no
      dismissal"; the built code (`crates/shell/src/signin.rs`) and HANDOFF say Escape ends
