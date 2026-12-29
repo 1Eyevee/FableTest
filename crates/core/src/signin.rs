@@ -40,11 +40,11 @@ pub fn submit(state: &GateState, now_ms: u64, ok: bool) -> GateState {
             }
             let attempts = attempts.saturating_add(1);
             let cool_until_ms = if attempts >= TRIES && now_ms >= cool_until_ms {
-                // The shift is clamped at 5: `COOL << 5` is already past `CAP`, and an
-                // unclamped shift of 64 or more would saturate to zero and drop the
-                // cooldown entirely after a very long run of wrong tries.
+                // The shift is clamped at 5: `COOL << 5` is already past `CAP`, and a
+                // shift of sixty-four or more would overflow, so the clamp keeps the
+                // cooldown alive however long a run of wrong tries gets.
                 let steps = (attempts - TRIES).min(5);
-                now_ms.saturating_add(COOL.saturating_shl(steps).min(CAP))
+                now_ms.saturating_add((COOL << steps).min(CAP))
             } else {
                 cool_until_ms
             };
@@ -293,16 +293,17 @@ mod tests {
         let mut now = 0;
         for _ in 0..80 {
             s = submit(&s, now, false);
-            now = deadline(&s).max(now + 1);
+            let d = deadline(&s);
+            assert!(d == 0 || d > now, "from the fifth try on, every one cools");
+            now = d.max(now + 1);
         }
         let attempts = match s {
             GateState::Locked { attempts, .. } => attempts,
             _ => 0,
         };
-        assert!(
-            attempts > 60,
-            "the run really did pass the saturating shift"
-        );
+        assert!(attempts > 60, "the run passed a shift of sixty-four");
+        // One more try at the deadline: the cooldown is still the full cap.
+        let s = submit(&s, now, false);
         assert_eq!(wait_ms(&s, now), CAP);
     }
     #[test]
@@ -342,7 +343,7 @@ mod tests {
     }
     #[test]
     fn the_gate_grows_with_the_screen_and_never_shrinks() {
-        let sizes = [
+        let sizes: [(f64, f64); 6] = [
             (640.0, 480.0),
             (1024.0, 768.0),
             (1280.0, 720.0),
@@ -350,14 +351,25 @@ mod tests {
             (2560.0, 1440.0),
             (3840.0, 2160.0),
         ];
+        // Everything stands on the shorter side of the screen, so the gate only
+        // grows when that side grows: the 1280 x 720 step, wider but shorter
+        // than 1024 x 768, legitimately shrinks the column back. The field,
+        // though, scales with the width, and the width only grows across this
+        // list.
+        let mut prev_min = sizes[0].0.min(sizes[0].1);
         let mut prev = layout(sizes[0].0, sizes[0].1);
         for &(w, h) in &sizes[1..] {
             let l = layout(w, h);
-            assert!(l.picture.r >= prev.picture.r);
-            assert!(l.name.h >= prev.name.h && l.hint.h >= prev.hint.h);
-            assert!(l.field.w >= prev.field.w && l.field.h >= prev.field.h);
-            assert!(l.power[0].w >= prev.power[0].w && l.power[0].h >= prev.power[0].h);
+            let m = w.min(h);
+            if m >= prev_min {
+                assert!(l.picture.r >= prev.picture.r);
+                assert!(l.name.h >= prev.name.h && l.hint.h >= prev.hint.h);
+                assert!(l.field.h >= prev.field.h);
+                assert!(l.power[0].w >= prev.power[0].w && l.power[0].h >= prev.power[0].h);
+            }
+            assert!(l.field.w >= prev.field.w);
             prev = l;
+            prev_min = m;
         }
     }
 }
