@@ -13,6 +13,7 @@ use crate::win::{self, Ev};
 use glass_core::config::Config;
 use glass_core::desktop::File;
 use glass_core::dock::{self, Item, Slot};
+use glass_core::guard::{HEALTHY, LIMIT};
 use glass_core::settings::{self, Field, Kind};
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
@@ -70,6 +71,12 @@ const SET_BTN_H: f32 = 34.0;
 /// start the program again: any code but 0 restarts it (`guard::restart`), and
 /// a dedicated one tells a settings restart apart from a crash, which ends 1.
 const RESTART_CODE: i32 = 3;
+/// How long a raised gate has to show itself before its absence counts as a
+/// quick death: a gate that dies — or never lives — within this window of its
+/// raise earns a strike. Five seconds is generous for a start that takes well
+/// under a second; a machine slow enough to outlast it earns a single strike,
+/// which the gate's next clean lift takes away again.
+const GATE_QUICK_MS: u64 = 5_000;
 
 /// Where the program keeps its files: `%LOCALAPPDATA%\GlassWindow`.
 pub fn dir() -> PathBuf {
@@ -93,6 +100,117 @@ pub fn gate_note() -> PathBuf {
 /// one again.
 fn gate_due(marker: bool, alive: bool) -> bool {
     marker && !alive
+}
+
+/// Milliseconds since the Unix epoch, the clock the gate strikes keep — the
+/// same clock the gate's own host watch keeps.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// A gate the desktop raised: when the raise happened, and since when the gate
+/// has been seen alive, `None` until a look first finds it up.
+struct Raised {
+    at: u64,
+    alive_since: Option<u64>,
+}
+
+/// The desktop's strike counter for gates that die almost immediately, the
+/// mirror of the guard's counter for the desktop itself (`glass_core::guard`):
+/// a raise whose gate dies within `GATE_QUICK_MS` of the raise — or never lives
+/// to show itself — earns a strike, and `LIMIT` quick deaths in a row make the
+/// once-a-second watch stop raising gates on its own. A gate that lives past
+/// `HEALTHY` seconds, or that lifts cleanly — its marker gone with no gate
+/// alive — resets the count, and a give-up never outlives its own marker.
+///
+/// What the owner sees on a give-up: the marker the dead gate left standing is
+/// kept, so the state stays inspectable and a manual `glass --gate` still
+/// works; no new note is written, as the guard writes none when it gives up —
+/// it quietly stops, and so does the watch. A raise the owner asks for (the
+/// menu's Lock, `--lock`, Win+L) is never refused, and a healthy manual gate
+/// re-arms the watch. The count lives in the desktop's memory: a desktop the
+/// guard restarts starts the count fresh, as the guard's own counter does for
+/// a run that lived `HEALTHY` seconds.
+#[derive(Default)]
+struct GateStrikes {
+    /// Quick deaths in a row; `LIMIT` or more means the watch gives up.
+    strikes: u32,
+    /// The gate being watched, from its raise until it ends or proves healthy.
+    raised: Option<Raised>,
+}
+
+impl GateStrikes {
+    /// Note that a gate was just raised, so its life and death can be counted.
+    /// A gate already being watched is not pushed aside: the watch raises one
+    /// gate at a time, and a raise asked for by hand lands on the same beat.
+    fn note_raise(&mut self, now: u64) {
+        if self.raised.is_none() {
+            self.raised = Some(Raised {
+                at: now,
+                alive_since: None,
+            });
+        }
+    }
+
+    /// One look at the gate, at `now` milliseconds: whether its marker stands
+    /// and whether a gate is alive, and whether the watch should raise one.
+    /// The rule is pure, so it is tested without a window, a process, or a
+    /// file. The raise the look asks for is noted with `note_raise` at once,
+    /// so the raised gate is watched from its first second.
+    fn step(&mut self, marker: bool, alive: bool, now: u64) -> bool {
+        // A marker that is gone means the gate lifted cleanly or sign-in was
+        // switched off: whatever stands the counter's purpose is over, the
+        // count starts fresh, and a give-up never outlives its own marker.
+        if !marker {
+            self.strikes = 0;
+            self.raised = None;
+            return false;
+        }
+        if let Some(r) = &mut self.raised {
+            if alive {
+                // The gate is up and left alone. A life of `HEALTHY` seconds
+                // proves it works: the count starts fresh, and the watch —
+                // given up or not — is armed again.
+                match r.alive_since {
+                    Some(since) if now.saturating_sub(since) >= HEALTHY * 1000 => {
+                        self.strikes = 0;
+                        self.raised = None;
+                    }
+                    Some(_) => {}
+                    None => r.alive_since = Some(now),
+                }
+                return false;
+            }
+            // The gate is gone and its marker stands. Never seen alive, it had
+            // the quick window to show itself and did not: within the window
+            // the verdict waits — it may yet be starting up — and once the
+            // window has run, the raise earns a strike. Seen alive, it died
+            // between the last look and this one: inside the window that is a
+            // quick death; past it, the gate lived long enough and earns
+            // nothing, and the count stands as it was for the next raise.
+            let lived = now.saturating_sub(r.at);
+            if r.alive_since.is_none() {
+                if lived < GATE_QUICK_MS {
+                    return false;
+                }
+                self.raised = None;
+                self.strikes += 1;
+                return false;
+            }
+            self.raised = None;
+            if lived < GATE_QUICK_MS {
+                self.strikes += 1;
+            }
+            return false;
+        }
+        // Nothing is being watched: the old rule, with the strikes' limit on
+        // top — the marker stands, no gate lives, and the watch has not given
+        // up. A gate the desktop did not raise is left to its own way out.
+        gate_due(marker, alive) && self.strikes < LIMIT
+    }
 }
 /// The notification payload that `glass --notify` left behind: the title on
 /// the first line, the body from the second on. The file is gone afterwards.
@@ -290,6 +408,9 @@ pub struct App {
     notices: Vec<Notice>,
     /// The volume pop-up, if it is showing.
     volume: Option<VolumePopUp>,
+    /// The gate strikes: gates that die almost at once after a raise, and the
+    /// watch's patience with them. See `GateStrikes`.
+    gates: GateStrikes,
 }
 
 fn clock() -> String {
@@ -372,6 +493,7 @@ impl App {
             switcher: None,
             notices: vec![],
             volume: None,
+            gates: GateStrikes::default(),
         };
         app.bar.shape(
             &app.gfx,
@@ -1706,9 +1828,12 @@ impl App {
     }
     /// Start the gate program unless a gate is already up. Called by `raise_gate`
     /// and by the once-a-second watch for a gate that died and left its marker.
-    fn spawn_gate(&self) {
+    /// Every gate the desktop raises is noted with the strike counter, so its
+    /// quick deaths are counted whoever asked for it.
+    fn spawn_gate(&mut self) {
         if !signin::alive() {
             crate::spawn(&["--gate".into()]);
+            self.gates.note_raise(now_ms());
         }
     }
 
@@ -2097,8 +2222,13 @@ impl App {
                 // A gate that was up and is gone — a crash, or a kill — leaves
                 // its marker; start a gate again so the session stays covered,
                 // be it the gate itself that died or the desktop that was
-                // restarted by the guard.
-                if gate_due(gate_note().exists(), signin::alive()) {
+                // restarted by the guard. Gates that die almost at once are
+                // counted, and three quick deaths in a row silence the watch
+                // until a clean lift or a healthy life resets it (`GateStrikes`).
+                if self
+                    .gates
+                    .step(gate_note().exists(), signin::alive(), now_ms())
+                {
                     self.spawn_gate();
                 }
                 // Banners fade away a few seconds after they were posted.
@@ -2346,6 +2476,138 @@ mod tests {
         assert!(!gate_due(true, true), "a gate that is up is left alone");
         assert!(!gate_due(false, false), "no marker, no gate");
         assert!(!gate_due(false, true));
+    }
+
+    #[test]
+    fn the_normal_path_is_untouched_by_the_counter() {
+        let mut g = GateStrikes::default();
+        // No marker: nothing is ever raised, with or without a gate alive.
+        assert!(!g.step(false, false, 0));
+        assert!(!g.step(false, true, 1_000));
+        // A gate that is up is left alone.
+        assert!(!g.step(true, true, 2_000));
+        // A marker without a gate, and no strikes counted: the old rule raises.
+        assert!(g.step(true, false, 3_000));
+    }
+
+    #[test]
+    fn a_gate_that_never_shows_itself_earns_a_strike_when_the_window_runs_out() {
+        let mut g = GateStrikes::default();
+        let t = 1_000_000;
+        assert!(
+            g.step(true, false, t),
+            "the marker stands and no gate lives"
+        );
+        g.note_raise(t);
+        assert!(!g.step(true, false, t + 1_000), "the window still runs");
+        assert!(!g.step(true, false, t + 4_999), "the window still runs");
+        assert!(!g.step(true, false, t + 5_000), "the verdict, not a raise");
+        assert_eq!(g.strikes, 1, "the gate never showed itself: a quick death");
+        // The next look raises again, while the strikes have not run out.
+        assert!(g.step(true, false, t + 6_000));
+    }
+
+    #[test]
+    fn a_gate_that_dies_inside_the_window_counts_and_one_past_it_does_not() {
+        let mut g = GateStrikes::default();
+        let t = 0;
+        assert!(g.step(true, false, t));
+        g.note_raise(t);
+        assert!(!g.step(true, true, t + 1_000), "the gate is up");
+        // Gone by the next look, inside the five-second window: a quick death.
+        assert!(!g.step(true, false, t + 3_000));
+        assert_eq!(g.strikes, 1);
+        // The next raise: the gate shows itself and lives past the window
+        // before it dies — no strike, and the count stands as it was.
+        let t1 = 10_000;
+        assert!(g.step(true, false, t1));
+        g.note_raise(t1);
+        assert!(!g.step(true, true, t1 + 1_000));
+        assert!(!g.step(true, false, t1 + 6_000));
+        assert_eq!(
+            g.strikes, 1,
+            "a gate that lived past the window earns nothing"
+        );
+    }
+
+    #[test]
+    fn a_healthy_gate_resets_the_count() {
+        let mut g = GateStrikes::default();
+        // Two quick deaths first.
+        for round in 0..2u64 {
+            let raised = round * 10_000;
+            assert!(g.step(true, false, raised));
+            g.note_raise(raised);
+            assert!(!g.step(true, false, raised + 5_000));
+        }
+        assert_eq!(g.strikes, 2);
+        // Then a raise whose gate shows itself and lives past HEALTHY seconds.
+        let t = 50_000;
+        assert!(g.step(true, false, t));
+        g.note_raise(t);
+        assert!(!g.step(true, true, t + 1_000));
+        assert!(!g.step(true, true, t + 1_000 + HEALTHY * 1000 - 1));
+        assert_eq!(g.strikes, 2, "the healthy life is not complete yet");
+        assert!(!g.step(true, true, t + 1_000 + HEALTHY * 1000));
+        assert_eq!(g.strikes, 0, "a healthy life resets the count");
+    }
+
+    #[test]
+    fn three_quick_deaths_and_the_watch_gives_up() {
+        let mut g = GateStrikes::default();
+        for round in 0..3u64 {
+            let raised = round * 10_000;
+            assert!(g.step(true, false, raised), "the watch raises");
+            g.note_raise(raised);
+            assert!(!g.step(true, false, raised + 5_000), "the window runs out");
+            assert_eq!(g.strikes, round as u32 + 1);
+        }
+        // The marker stands, the gate is due by the old rule — and the watch
+        // stays silent: the give-up does not wear off with time.
+        assert!(!g.step(true, false, 30_000));
+        assert!(!g.step(true, false, 90_000));
+    }
+
+    #[test]
+    fn a_clean_lift_resets_the_count_and_rearms_the_watch() {
+        let mut g = GateStrikes::default();
+        // Two quick deaths.
+        for round in 0..2u64 {
+            let raised = round * 10_000;
+            assert!(g.step(true, false, raised));
+            g.note_raise(raised);
+            assert!(!g.step(true, false, raised + 5_000));
+        }
+        assert_eq!(g.strikes, 2);
+        // A raise whose gate lifts cleanly: the marker is gone by the next look.
+        let t = 50_000;
+        assert!(g.step(true, false, t));
+        g.note_raise(t);
+        assert!(!g.step(false, false, t + 2_000), "a clean lift");
+        assert_eq!(g.strikes, 0, "the clean lift resets the count");
+        // The watch is armed again: a marker that stands is raised once more.
+        assert!(g.step(true, false, t + 3_000));
+    }
+
+    #[test]
+    fn a_manual_gate_that_lives_healthy_rearms_a_given_up_watch() {
+        let mut g = GateStrikes::default();
+        // Three quick deaths: the watch gives up, and the marker stands.
+        for round in 0..3u64 {
+            let raised = round * 10_000;
+            assert!(g.step(true, false, raised));
+            g.note_raise(raised);
+            assert!(!g.step(true, false, raised + 5_000));
+        }
+        assert!(!g.step(true, false, 90_000), "the watch stays silent");
+        // The owner asks for a gate by hand; the raise is noted and watched.
+        let t = 100_000;
+        g.note_raise(t);
+        assert!(!g.step(true, true, t + 1_000), "the manual gate is up");
+        assert!(!g.step(true, true, t + 1_000 + HEALTHY * 1000));
+        assert_eq!(g.strikes, 0, "a healthy manual gate re-arms the watch");
+        // A marker that stands is raised by the watch again.
+        assert!(g.step(true, false, t + 200_000));
     }
 
     #[test]
