@@ -5,6 +5,7 @@ pub mod dock;
 pub mod guard;
 pub mod launcher;
 pub mod search;
+pub mod settings;
 pub mod signin;
 pub mod taskbar;
 pub mod time;

@@ -12,15 +12,17 @@ use crate::win::{self, Ev};
 use glass_core::config::Config;
 use glass_core::desktop::File;
 use glass_core::dock::{self, Item, Slot};
+use glass_core::settings::{self, Field, Kind};
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use windows::core::Result;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SetSuspendState, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, LockWorkStation, EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // Sizes, in units of the interface (1/96 inch).
@@ -54,6 +56,19 @@ const FIND_W: f32 = 620.0;
 const FIELD_H: f32 = 52.0;
 const LINE_H: f32 = 42.0;
 const FIND_PAD: f32 = 10.0;
+/// The settings window: its glass, the room around it for the shadow, one row,
+/// and the two buttons at the bottom.
+const SET_W: f32 = 560.0;
+const SET_H: f32 = 460.0;
+const SET_EDGE: f32 = 18.0;
+const SET_ROW: f32 = 52.0;
+const SET_BTN_W: f32 = 120.0;
+const SET_RESTART_W: f32 = 190.0;
+const SET_BTN_H: f32 = 34.0;
+/// The exit code the settings window leaves with when it asks the guard to
+/// start the program again: any code but 0 restarts it (`guard::restart`), and
+/// a dedicated one tells a settings restart apart from a crash, which ends 1.
+const RESTART_CODE: i32 = 3;
 
 /// Where the program keeps its files: `%LOCALAPPDATA%\GlassWindow`.
 pub fn dir() -> PathBuf {
@@ -120,6 +135,8 @@ enum Act {
     /// Show the real Windows lock screen, `LockWorkStation()`.
     LockReal,
     SignOut,
+    /// Open the settings window: the menu's Settings… row or `glass --settings`.
+    Settings,
     Quit,
 }
 
@@ -185,6 +202,17 @@ struct Controls {
     glass: Glass,
 }
 
+/// The settings window while it is open: the rows of the config, the one the
+/// keyboard and the painting stand on, and the edits so far as a config of
+/// their own, saved as a whole.
+struct Settings {
+    glass: Glass,
+    /// The edits so far: a copy of the config the rows edit.
+    draft: Config,
+    /// The row the keyboard stands on, an index into `settings::ROWS`.
+    sel: usize,
+}
+
 /// The app switcher while it is open: a row of large app icons.
 #[allow(dead_code)]
 struct Switcher {
@@ -246,6 +274,8 @@ pub struct App {
     find: Option<Find>,
     /// The control panel, while it is open.
     controls: Option<Controls>,
+    /// The settings window, while it is open.
+    settings: Option<Settings>,
     /// The app switcher, while it is open.
     switcher: Option<Switcher>,
     /// Notification banners, newest last.
@@ -321,6 +351,7 @@ impl App {
             launch: None,
             find: None,
             controls: None,
+            settings: None,
             switcher: None,
             notices: vec![],
             volume: None,
@@ -375,6 +406,7 @@ impl App {
             || self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h)
             || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
             || self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h)
+            || self.settings.as_ref().is_some_and(|s| s.glass.hwnd == h)
             || self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h)
             || self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h)
             || self.notices.iter().any(|n| n.glass.hwnd == h)
@@ -691,6 +723,7 @@ impl App {
             line("Lock", Act::Lock),
             line("Lock for real", Act::LockReal),
             line("Sign Out", Act::SignOut),
+            line("Settings…", Act::Settings),
             None,
             line("Back to Windows", Act::Quit),
         ];
@@ -1175,6 +1208,208 @@ impl App {
         })
     }
 
+    // ---- The settings window ----
+
+    /// Open the settings window over everything, in the middle of the screen,
+    /// with the config as it stands: the rows edit a draft of it, saved as a
+    /// whole. The menu's Settings…, `glass --settings`, and the ask behind
+    /// both all come here.
+    fn open_settings(&mut self) -> Result<()> {
+        if self.settings.is_some() {
+            return Ok(());
+        }
+        let k = self.bar.scale;
+        let (sw, sh, _) = win::screen();
+        let (w, h) = (
+            ((SET_W + 2.0 * SET_EDGE) * k) as i32,
+            ((SET_H + 2.0 * SET_EDGE) * k) as i32,
+        );
+        let glass = Glass::new(
+            &self.gfx,
+            ((sw - w) / 2, (sh - h) / 2, w, h),
+            k,
+            true,
+            self.cfg.live_glass,
+        )?;
+        glass.shape(&self.gfx, rect(SET_EDGE, SET_EDGE, SET_W, SET_H), 16.0)?;
+        self.settings = Some(Settings {
+            glass,
+            draft: self.cfg.clone(),
+            sel: 0,
+        });
+        self.paint_settings()?;
+        win::focus(self.settings.as_ref().map_or(0, |s| s.glass.hwnd));
+        Ok(())
+    }
+    /// Paint the settings window: the title, the rows with their controls, the
+    /// note line, and the two buttons. The draft's values are shown, the row
+    /// the keyboard stands on stands out, and a text row shows a caret while
+    /// it is the focused one.
+    fn paint_settings(&self) -> Result<()> {
+        let Some(s) = &self.settings else {
+            return Ok(());
+        };
+        let (w, h) = s.glass.size();
+        let (rows, save, restart) = settings_parts(w, h);
+        let note = settings_note(&s.draft, &self.cfg, s.sel);
+        s.glass.paint(&self.gfx, |p| {
+            p.text(
+                "Settings",
+                rect(36.0, 24.0, w - 72.0, 28.0),
+                17.0,
+                600,
+                TEXT,
+                Align::Left,
+            );
+            for (i, (row, r)) in settings::ROWS.iter().zip(&rows).enumerate() {
+                if i == s.sel {
+                    p.fill(*r, 9.0, Color::WHITE.alpha(0.1));
+                }
+                p.text(
+                    row.label,
+                    rect(r.x, r.y, 168.0, r.h),
+                    13.5,
+                    500,
+                    TEXT,
+                    Align::Left,
+                );
+                match row.kind {
+                    Kind::Toggle => {
+                        let on = match row.field {
+                            Field::LiveGlass => s.draft.live_glass,
+                            Field::SigninEnabled => s.draft.signin.enabled,
+                            _ => false,
+                        };
+                        // A switch: a pill, and a knob that stands at the
+                        // right when it is on.
+                        let track = rect(r.x + r.w - 48.0, r.y + (r.h - 26.0) / 2.0, 48.0, 26.0);
+                        p.fill(
+                            track,
+                            13.0,
+                            if on {
+                                Color::WHITE.alpha(0.5)
+                            } else {
+                                Color::WHITE.alpha(0.16)
+                            },
+                        );
+                        let knob = if on {
+                            track.x + track.w - 23.0
+                        } else {
+                            track.x + 3.0
+                        };
+                        p.fill(
+                            rect(knob, track.y + 3.0, 20.0, 20.0),
+                            10.0,
+                            Color::WHITE.alpha(0.92),
+                        );
+                    }
+                    Kind::Text => {
+                        let field = rect(r.x + 180.0, r.y, r.w - 180.0, r.h);
+                        p.fill(field, 10.0, Color::WHITE.alpha(0.12));
+                        let value = text_of(&s.draft, row.field).unwrap_or("");
+                        p.text(
+                            value,
+                            rect(field.x + 12.0, field.y, field.w - 24.0, field.h),
+                            13.0,
+                            400,
+                            TEXT,
+                            Align::Left,
+                        );
+                        if i == s.sel {
+                            // A caret after the text, kept inside the field.
+                            let wide = p.gfx.measure(value, 13.0, 400);
+                            let cx = (field.x + 13.0 + wide).min(field.x + field.w - 6.0);
+                            p.fill(
+                                rect(cx, field.y + 9.0, 1.5, field.h - 18.0),
+                                0.75,
+                                Color::WHITE.alpha(0.8),
+                            );
+                        }
+                    }
+                }
+            }
+            p.text(
+                &note,
+                rect(36.0, 326.0, w - 72.0, 18.0),
+                11.5,
+                400,
+                Color::WHITE.alpha(0.65),
+                Align::Left,
+            );
+            for (b, label) in [(save, "Save"), (restart, "Apply and restart")] {
+                p.fill(b, 10.0, Color::WHITE.alpha(0.16));
+                p.text(label, b, 13.0, 500, TEXT, Align::Center);
+            }
+        })
+    }
+    /// Save the draft the way `save` does, apply the fields that apply live,
+    /// and close the window. Returns whether `live_glass` changed: it is read
+    /// once, when the windows are built, so taking it needs the program to run
+    /// again — which the guard does when the process ends on any code but 0,
+    /// under its strike limit (`glass_core::guard`).
+    fn save_settings(&mut self) -> Result<bool> {
+        let Some(s) = self.settings.take() else {
+            return Ok(false);
+        };
+        let changed = settings::changes(&self.cfg, &s.draft);
+        if changed.is_empty() {
+            return Ok(false);
+        }
+        let restart = changed.needs_restart();
+        self.cfg = s.draft;
+        self.save();
+        // The fields that apply live: the wallpaper is repainted here, the
+        // name reaches the menu bar on the next look, and the sign-in fields
+        // reach the next gate, which re-reads the config when it is raised.
+        if changed.live.contains(&Field::Wallpaper) {
+            if let Some(d) = &self.desk {
+                let (top, bottom) = desktop::wallpaper(&self.cfg.wallpaper);
+                d.sheet.wallpaper(&self.gfx, top, bottom)?;
+            }
+        }
+        Ok(restart)
+    }
+    /// The field the keyboard stands on.
+    fn field_at(&self) -> Option<Field> {
+        self.settings
+            .as_ref()
+            .and_then(|s| settings::ROWS.get(s.sel))
+            .map(|r| r.field)
+    }
+    /// Move the keyboard to another row, `by` rows at a time, wrapping around.
+    fn move_settings(&mut self, by: i32) {
+        if let Some(s) = self.settings.as_mut() {
+            let n = settings::ROWS.len() as i32;
+            s.sel = (s.sel as i32 + by).rem_euclid(n) as usize;
+        }
+    }
+    /// Flip the switch of the row the keyboard stands on, when it is one.
+    fn flip_settings(&mut self) {
+        if let (Some(field), Some(s)) = (self.field_at(), self.settings.as_mut()) {
+            match field {
+                Field::LiveGlass => s.draft.live_glass = !s.draft.live_glass,
+                Field::SigninEnabled => s.draft.signin.enabled = !s.draft.signin.enabled,
+                _ => {}
+            }
+        }
+    }
+    /// Type a character into the text row the keyboard stands on.
+    fn type_settings(&mut self, ch: char) {
+        if let (Some(field), Some(s)) = (self.field_at(), self.settings.as_mut()) {
+            if let Some(t) = text_mut(&mut s.draft, field) {
+                t.push(ch);
+            }
+        }
+    }
+    /// Delete the last character of the text row the keyboard stands on.
+    fn erase_settings(&mut self) {
+        if let (Some(field), Some(s)) = (self.field_at(), self.settings.as_mut()) {
+            if let Some(t) = text_mut(&mut s.draft, field) {
+                t.pop();
+            }
+        }
+    }
+
     /// Open the app switcher: a row of large app icons in the centre of the screen.
     fn open_switcher(&mut self) -> Result<()> {
         if self.switcher.is_some() {
@@ -1418,8 +1653,11 @@ impl App {
         }
     }
 
+    /// Write the config to its file, whole (see `write_whole`): the gate
+    /// re-reads it when it is raised, and a half-written file would fall back
+    /// to the defaults, which turn sign-in back on.
     fn save(&self) {
-        let _ = std::fs::write(dir().join("config.toml"), self.cfg.to_text());
+        write_whole(&dir().join("config.toml"), &self.cfg.to_text());
     }
     /// Returns `false` when the program should end.
     fn act(&mut self, a: Act) -> Result<bool> {
@@ -1467,6 +1705,7 @@ impl App {
             Act::SignOut => unsafe {
                 let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_FLAG_PLANNED);
             },
+            Act::Settings => self.open_settings()?,
             Act::Quit => return Ok(false),
         }
         self.look()?;
@@ -1669,6 +1908,80 @@ impl App {
             Ev::Inactive(h) if self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h) => {
                 self.controls = None
             }
+            // The settings window: the rows edit a draft of the config. Escape
+            // closes without saving, the arrows and Tab move between rows,
+            // Space flips a switch, Backspace and typing edit the text row,
+            // and Enter saves; a click elsewhere puts it away, like the menu
+            // and the launcher do.
+            Ev::Key(h, 0x1B) if self.settings.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                self.settings = None
+            }
+            Ev::Char(h, c) if self.settings.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                if let Some(ch) = char::from_u32(c as u32).filter(|c| !c.is_control()) {
+                    self.type_settings(ch);
+                    self.paint_settings()?;
+                }
+            }
+            Ev::Key(h, vk) if self.settings.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                match vk {
+                    // Tab and the down arrow move on; Shift+Tab and the up
+                    // arrow move back, wrapping around at the ends.
+                    0x09 | 0x28 => {
+                        let back = vk == 0x09 && unsafe { GetAsyncKeyState(0x10) } < 0;
+                        self.move_settings(if back { -1 } else { 1 });
+                        self.paint_settings()?;
+                    }
+                    0x26 => {
+                        self.move_settings(-1);
+                        self.paint_settings()?;
+                    }
+                    0x20 => {
+                        self.flip_settings();
+                        self.paint_settings()?;
+                    }
+                    0x08 => {
+                        self.erase_settings();
+                        self.paint_settings()?;
+                    }
+                    // Enter saves. A change to `live_glass` is saved to the
+                    // file and takes effect when the program next runs; the
+                    // window's note says so while the change stands.
+                    0x0D => {
+                        self.save_settings()?;
+                        self.look()?;
+                    }
+                    _ => {}
+                }
+            }
+            Ev::Down(h, _, x, y) if self.settings.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                let (w, h) = self
+                    .settings
+                    .as_ref()
+                    .map_or((0.0, 0.0), |s| s.glass.size());
+                let (rows, save, restart) = settings_parts(w, h);
+                let (ux, uy) = (x as f32 / k, y as f32 / k);
+                if restart.contains(ux, uy) {
+                    // Apply and restart: save, and leave the program to the
+                    // guard, which starts it again on any code but 0.
+                    if self.save_settings()? {
+                        std::process::exit(RESTART_CODE);
+                    }
+                } else if save.contains(ux, uy) {
+                    self.save_settings()?;
+                    self.look()?;
+                } else if let Some(i) = rows.iter().position(|r| r.contains(ux, uy)) {
+                    if let Some(s) = self.settings.as_mut() {
+                        s.sel = i;
+                    }
+                    if settings::ROWS[i].kind == Kind::Toggle {
+                        self.flip_settings();
+                    }
+                    self.paint_settings()?;
+                }
+            }
+            Ev::Inactive(h) if self.settings.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                self.settings = None
+            }
             Ev::Key(h, 0x1B) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
                 self.volume = None
             }
@@ -1694,6 +2007,9 @@ impl App {
             Ev::AltTab => self.open_switcher()?,
             Ev::Launcher => self.open_launcher()?,
             Ev::Controls => self.open_controls()?,
+            // The settings window was asked for: the menu's Settings… or
+            // `glass --settings`.
+            Ev::Settings => self.open_settings()?,
             // The gate was asked for: the menu's Lock, Win+L, `glass --lock`,
             // or the session unlocking after a real lock.
             Ev::Gate | Ev::SessionUnlock => self.raise_gate()?,
@@ -1812,6 +2128,75 @@ impl Drop for App {
     }
 }
 
+/// Where each part of the settings window is, in units of the interface, from
+/// the window's corner: one rectangle per row, and the two buttons at the
+/// bottom. Pure, so the click and key handling is tested without a window.
+fn settings_parts(w: f32, h: f32) -> (Vec<Rect>, Rect, Rect) {
+    let rows = (0..settings::ROWS.len())
+        .map(|i| rect(36.0, 64.0 + i as f32 * SET_ROW, w - 72.0, SET_ROW - 8.0))
+        .collect();
+    let save = rect(36.0, h - 56.0, SET_BTN_W, SET_BTN_H);
+    let restart = rect(w - 36.0 - SET_RESTART_W, h - 56.0, SET_RESTART_W, SET_BTN_H);
+    (rows, save, restart)
+}
+
+/// The note the bottom line shows: that a restart is due when `live_glass` is
+/// in the diff, else what the row the keyboard stands on takes. Pure, so the
+/// rule is tested without a window.
+fn settings_note(draft: &Config, cfg: &Config, sel: usize) -> String {
+    if settings::changes(cfg, draft).needs_restart() {
+        return "Live glass needs a restart to take effect".into();
+    }
+    match settings::ROWS.get(sel).map(|r| r.field) {
+        Some(Field::Name) => "The name of your system, shown in the menu bar".into(),
+        Some(Field::Wallpaper) => format!(
+            "A painted name — {} — or the path of a picture",
+            settings::WALLPAPERS.join(", ")
+        ),
+        Some(Field::LiveGlass) => "Blur what is behind the glass; off paints plain panels".into(),
+        Some(Field::SigninEnabled) => "Whether the sign-in gate stands at boot and on Lock".into(),
+        Some(Field::SigninPicture) => "The path of a picture, or empty for a painted circle".into(),
+        None => String::new(),
+    }
+}
+
+/// The text a field's row holds in a config, or `None` for a field that is not
+/// a line of text.
+fn text_of(cfg: &Config, field: Field) -> Option<&str> {
+    match field {
+        Field::Name => Some(&cfg.name),
+        Field::Wallpaper => Some(&cfg.wallpaper),
+        Field::SigninPicture => Some(&cfg.signin.picture),
+        _ => None,
+    }
+}
+/// The same line as a mutable one, for typing and erasing.
+fn text_mut(cfg: &mut Config, field: Field) -> Option<&mut String> {
+    match field {
+        Field::Name => Some(&mut cfg.name),
+        Field::Wallpaper => Some(&mut cfg.wallpaper),
+        Field::SigninPicture => Some(&mut cfg.signin.picture),
+        _ => None,
+    }
+}
+
+/// Write `text` to `path` whole: first to a temporary name beside it, then
+/// renamed over the old file. The rename is atomic on the same volume, so a
+/// reader — the gate, which re-reads the config when it is raised — sees
+/// either the old file or the new one, never half of either. A failed rename
+/// removes the temporary and leaves the old file standing.
+fn write_whole(path: &Path, text: &str) {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
 /// A line of text cut short, with an ellipsis, so that it fits `width`.
 fn fit(gfx: &Gfx, text: &str, width: f32, size: f32, weight: u16) -> String {
     let wide = gfx.measure(text, size, weight);
@@ -1901,5 +2286,69 @@ mod tests {
         assert!(!gate_due(true, true), "a gate that is up is left alone");
         assert!(!gate_due(false, false), "no marker, no gate");
         assert!(!gate_due(false, true));
+    }
+
+    #[test]
+    fn the_save_writes_whole_and_leaves_no_temporary() {
+        let dir = std::env::temp_dir().join("glass-write-whole-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        write_whole(&path, "first");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first");
+        // The old file is replaced whole, and the temporary name is gone.
+        write_whole(&path, "second");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        assert!(!dir.join("config.toml.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_parts_stand_inside_the_window_and_do_not_overlap() {
+        let (w, h) = (SET_W + 2.0 * SET_EDGE, SET_H + 2.0 * SET_EDGE);
+        let (rows, save, restart) = settings_parts(w, h);
+        assert_eq!(rows.len(), settings::ROWS.len());
+        for r in &rows {
+            assert!(
+                r.x >= SET_EDGE && r.x + r.w <= w - SET_EDGE,
+                "a row stands inside"
+            );
+            assert!(
+                r.y >= SET_EDGE && r.y + r.h <= h - SET_EDGE,
+                "a row stands inside"
+            );
+        }
+        for pair in rows.windows(2) {
+            assert!(
+                pair[0].y + pair[0].h <= pair[1].y,
+                "the rows do not overlap"
+            );
+        }
+        for b in [save, restart] {
+            assert!(b.x >= SET_EDGE && b.x + b.w <= w - SET_EDGE);
+            assert!(b.y >= SET_EDGE && b.y + b.h <= h - SET_EDGE);
+        }
+        assert!(save.x + save.w <= restart.x, "the buttons do not overlap");
+    }
+
+    #[test]
+    fn the_note_says_when_a_restart_is_due_and_else_what_a_row_takes() {
+        let cfg = Config::default();
+        let draft = Config {
+            live_glass: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            settings_note(&draft, &cfg, 0),
+            "Live glass needs a restart to take effect",
+            "the restart note wins over every row's hint"
+        );
+        let draft = Config::default();
+        assert_eq!(
+            settings_note(&draft, &cfg, 1),
+            "A painted name — aurora, dusk, moss — or the path of a picture"
+        );
+        assert!(settings_note(&draft, &cfg, 4).contains("painted circle"));
+        assert_eq!(settings_note(&draft, &cfg, 99), "");
     }
 }
