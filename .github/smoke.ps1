@@ -229,6 +229,13 @@ foreach ($k in $uninstallKeys) {
     if ($s) { $uninstall = $s; break }
 }
 if (-not $uninstall) { throw 'no uninstall entry found' }
+# Echo the world the uninstall runs in, so a failing run says which one it was:
+# an entry under HKLM means the install ran elevated (admin install mode), under
+# HKCU a per-user install, and the flag says whether this session could clear
+# HKLM at all.
+$keyHit = $uninstallKeys | Where-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).UninstallString } | Select-Object -First 1
+$who = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+Write-Host "install world: entry in $keyHit, session elevated: $($who.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
 # The silent install must not set auto sign-in (§6.2): the Winlogon values the
 # runner came with must stand exactly as they came. A quiet install writes none
 # of the four, whatever the image already kept — AutoAdminLogon = 0 is the
@@ -263,7 +270,28 @@ $cred = Join-Path $home_ 'gate.cred'
 $uninsExe = $uninstall.Trim('"').Trim()
 $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
 $code = Wait-Exit $p 180000 'the silent uninstall'
-if ($code -ne 0) { throw "the silent uninstall exited with $code" }
+# A non-zero exit is not thrown at once: when the uninstall must run elevated it
+# can hand off to a child process, and the one started here may exit early with
+# an error-ish code while the real uninstall proceeds. The honest contract is
+# what the uninstall left behind - the checks below judge it - so poll, bounded,
+# for the evidence that it really went, the program folder gone. Only a failure
+# to show that is a failure, thrown with the state that explains it.
+if ($code -ne 0) {
+    $gone = $false
+    for ($i = 1; $i -le 20; $i++) {
+        Start-Sleep 3
+        if (-not (Test-Path $appDir)) { $gone = $true; break }
+    }
+    if (-not $gone) {
+        $keys = ($uninstallKeys | ForEach-Object {
+            $v = (Get-ItemProperty $_ -ErrorAction SilentlyContinue).UninstallString
+            "$_ => " + $(if ($v) { $v } else { 'absent' })
+        }) -join ' | '
+        $still = (Get-Process glass -ErrorAction SilentlyContinue | Measure-Object).Count
+        throw "the silent uninstall exited with $code; folder still there, $still glass process(es); entries: $keys"
+    }
+    Write-Host "the uninstaller exited with $code, but the uninstall completed anyway (the folder is gone)"
+}
 
 # After the uninstall: the Run value, the shortcuts, the note, the entry and the
 # program folder are gone; config.toml and gate.cred are kept; no glass is running.
