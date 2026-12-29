@@ -312,7 +312,10 @@ if (Test-Path $note) { throw 'taskbar.txt survived the uninstall' }
 if (-not (Test-Path $cfg)) { throw 'the uninstall removed config.toml; the default policy keeps it' }
 if (-not ((Get-Content -Raw $cfg) -match 'ci-sentinel')) { throw 'the uninstall rewrote config.toml' }
 if (-not (Test-Path $cred)) { throw 'the uninstall removed gate.cred; the default policy keeps it' }
-if (Test-Path $appDir) { throw 'the program folder survived the uninstall' }
+if (Test-Path $appDir) {
+    $left = @(Get-ChildItem $appDir -Force -ErrorAction SilentlyContinue)
+    throw "the program folder survived the uninstall ($($left.Count) item(s): $(($left | Select-Object -First 8 -ExpandProperty Name) -join ', '))"
+}
 if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'a glass process survived the uninstall' }
 foreach ($k in $uninstallKeys) {
     if ((Get-ItemProperty $k -ErrorAction SilentlyContinue).UninstallString) { throw "the uninstall entry survived in $k" }
