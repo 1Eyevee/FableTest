@@ -55,10 +55,9 @@ const FIELD_H: f32 = 52.0;
 const LINE_H: f32 = 42.0;
 const FIND_PAD: f32 = 10.0;
 
-/// Where the program keeps its files: `%LOCALAPPDATA%\GlassDesktop`.
+/// Where the program keeps its files: `%LOCALAPPDATA%\GlassWindow`.
 pub fn dir() -> PathBuf {
-    let d =
-        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("GlassDesktop");
+    let d = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("GlassWindow");
     let _ = std::fs::create_dir_all(&d);
     d
 }

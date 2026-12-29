@@ -179,33 +179,33 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     LRESULT(0)
 }
 
-const CLASS: PCWSTR = w!("GlassDesktop");
-const HOST: PCWSTR = w!("GlassDesktopHost");
+const CLASS: PCWSTR = w!("GlassWindow");
+const HOST: PCWSTR = w!("GlassWindowHost");
 const HOTKEY: i32 = 1;
 
 fn quit_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopQuit")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowQuit")) }
 }
 fn winkey_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopWinKey")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowWinKey")) }
 }
 fn alttab_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopAltTab")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowAltTab")) }
 }
 fn launcher_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenLauncher")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowOpenLauncher")) }
 }
 fn controls_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenControls")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowOpenControls")) }
 }
 fn notify_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopNotify")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowNotify")) }
 }
 fn gate_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopGate")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowGate")) }
 }
 fn volume_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("GlassDesktopVolume")) }
+    unsafe { RegisterWindowMessageW(w!("GlassWindowVolume")) }
 }
 
 pub fn register() -> Result<()> {

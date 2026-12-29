@@ -1,6 +1,6 @@
 //! The Glass password. The owner's Microsoft account password cannot be checked
 //! by Windows, so the gate checks a password the owner sets here, stored as a
-//! salted PBKDF2-SHA256 hash in `%LOCALAPPDATA%\GlassDesktop\gate.cred`. The
+//! salted PBKDF2-SHA256 hash in `%LOCALAPPDATA%\GlassWindow\gate.cred`. The
 //! password itself is never stored and never logged.
 
 use std::path::{Path, PathBuf};

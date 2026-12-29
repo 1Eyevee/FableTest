@@ -1,4 +1,4 @@
-# Glass Desktop: handoff
+# Glass Window: handoff
 
 Last updated 2026-12-29, stage 3 complete. This file is enough to continue the work without any other context.
 
@@ -8,7 +8,7 @@ An installable, macOS-inspired "liquid glass" desktop for Windows 11 that replac
 attached to it. The owner should not be able to tell that Windows is underneath, but Windows stays the backbone so that every
 Windows app still runs. It should look like their own operating system, including their own sign-in screen.
 
-"Glass Desktop" is a working name. The owner may choose another; it lives in `APP` in `crates/core/src/lib.rs` and in the
+"Glass Window" is a working name. The owner may choose another; it lives in `APP` in `crates/core/src/lib.rs` and in the
 `name` setting.
 
 ## Hard limit: nothing touches the owner's PC
@@ -28,7 +28,7 @@ program themselves, when they choose to. Do not ask to connect to the PC.
 | Design | Approved on 2026-12-28. |
 | Where the code lives | This repository. Work on branches, pull requests into `main`. |
 | Sign-in approach (2026-12-29) | Auto sign-in at boot plus a full-screen glass gate (option 1). The owner accepted: the password stored for auto sign-in (set by the owner at install, stage 5), the gate being a cover over an already-unlocked session, and Ctrl+Alt+Del / Ctrl+Alt+Shift+W staying able to expose the desktop. |
-| Account (2026-12-29) | Microsoft account. Its password cannot be checked by `LogonUserW`, so the gate checks a PIN or password the owner sets in Glass Desktop, stored as a salted hash in `%LOCALAPPDATA%\GlassDesktop\`. |
+| Account (2026-12-29) | Microsoft account. Its password cannot be checked by `LogonUserW`, so the gate checks a PIN or password the owner sets in Glass Window, stored as a salted hash in `%LOCALAPPDATA%\GlassWindow\`. |
 | Lock (2026-12-29) | The menu's **Lock** shows the glass gate. A separate **Lock for real** item calls the Windows lock screen (`LockWorkStation`). |
 
 The stage 4 plan is `docs/stage-4-signin-plan.md`.
@@ -135,9 +135,9 @@ How it works, in short:
 - The window procedure only writes events into a queue. The loop in `app::run` drains it after each message, so the one
   mutable `App` is never re-entered. The Windows key hook runs on a thread of its own and tells the main window by a
   registered message, which becomes an event like any other.
-- The taskbar is hidden by setting it to auto-hide and hiding its windows. `%LOCALAPPDATA%\GlassDesktop\taskbar.txt`
+- The taskbar is hidden by setting it to auto-hide and hiding its windows. `%LOCALAPPDATA%\GlassWindow\taskbar.txt`
   exists exactly while it is hidden. The bar and the dock reserve their strips as ordinary app bars.
-- Files: `%LOCALAPPDATA%\GlassDesktop\config.toml` (settings), `taskbar.txt`, `crash.txt` (last crash).
+- Files: `%LOCALAPPDATA%\GlassWindow\config.toml` (settings), `taskbar.txt`, `crash.txt` (last crash).
 
 ## What is tested and what is not
 

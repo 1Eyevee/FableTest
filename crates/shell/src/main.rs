@@ -1,4 +1,4 @@
-//! Glass Desktop: a liquid glass desktop on top of Windows 11.
+//! Glass Window: a liquid glass desktop on top of Windows 11.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
 mod apps;
@@ -26,7 +26,7 @@ use windows::Win32::UI::HiDpi::{
 };
 
 const HELP: &str = "glass [option]
-  (nothing)   start Glass Desktop in place of the Windows taskbar
+  (nothing)   start Glass Window in place of the Windows taskbar
   --try       start beside the Windows taskbar: nothing is hidden
   --quit      end the running copy and bring Windows back
   --restore   bring the Windows taskbar back, whatever happened
@@ -167,7 +167,7 @@ fn secret() -> Option<String> {
 fn run(trial: bool, strikes: u32) {
     unsafe {
         // Only one copy at a time.
-        let _lock = CreateMutexW(None, true, w!("GlassDesktopSingle"));
+        let _lock = CreateMutexW(None, true, w!("GlassWindowSingle"));
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }

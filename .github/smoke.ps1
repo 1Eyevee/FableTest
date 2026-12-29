@@ -1,4 +1,4 @@
-# Runs Glass Desktop on a throwaway Windows machine: starts it in place of the taskbar, photographs
+# Runs Glass Window on a throwaway Windows machine: starts it in place of the taskbar, photographs
 # the screen, asks it to leave, and checks that the taskbar is given back.
 # It changes the desktop it runs on, so it is meant for the machines of GitHub only.
 # Usage: smoke.ps1 <glass.exe> <folder for the pictures>
@@ -16,7 +16,7 @@ function Photo($name) {
     $b.Save((Join-Path $out "$name.png"))
 }
 
-$home_ = Join-Path $env:LOCALAPPDATA 'GlassDesktop'
+$home_ = Join-Path $env:LOCALAPPDATA 'GlassWindow'
 New-Item -ItemType Directory -Force $home_ | Out-Null
 # These machines have no graphics card, and without one Windows shows black where live glass would be.
 "live_glass = false" | Set-Content "$home_/config.toml"
@@ -27,7 +27,7 @@ Photo 'before'
 Start-Process $exe
 Start-Sleep 8
 if (Test-Path $crash) { throw (Get-Content -Raw $crash) }
-if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'Glass Desktop is not running' }
+if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'Glass Window is not running' }
 if (-not (Test-Path $note)) { throw 'The taskbar was not hidden' }
 Photo 'desktop'
 
@@ -59,7 +59,7 @@ Start-Sleep 4
 Photo 'after'
 if (Test-Path $crash) { throw (Get-Content -Raw $crash) }
 if (Test-Path $note) { throw 'The taskbar was not given back' }
-if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'Glass Desktop is still running' }
+if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'Glass Window is still running' }
 
 # After a crash, the guard gives the taskbar back and starts it again.
 Start-Process $exe

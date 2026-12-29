@@ -203,7 +203,7 @@ fn config() -> Config {
 
 /// The mutex the gate holds while it is up. One gate at a time: a second
 /// `--gate` sees it and ends, and the desktop asks `alive()` before starting one.
-const SINGLE: &str = "GlassDesktopGateSingle";
+const SINGLE: &str = "GlassWindowGateSingle";
 
 /// Whether a gate is up: the mutex exists while the gate program holds it, and
 /// is gone when the gate ends or crashes. The desktop asks once a second, so a

@@ -33,7 +33,7 @@ jobs:
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:
-          name: glass-desktop
+          name: glass-window
           path: target/release/glass.exe
       - name: It takes the place of the taskbar and gives it back
         run: .github/smoke.ps1 target\release\glass.exe pictures
