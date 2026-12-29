@@ -142,10 +142,12 @@ function WaitForGlassExit(Probes: Integer): Boolean;
 var
   I: Integer;
 begin
-  for I := 1 to Probes do
-    if not GlassRunning then
-      Exit(True);
   Result := False;
+  for I := 1 to Probes do
+    if not GlassRunning then begin
+      Result := True;
+      Break;
+    end;
 end;
 
 { F11: run the auto sign-in wizard in a REAL console and capture glass's exit code.
