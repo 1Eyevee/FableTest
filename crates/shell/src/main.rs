@@ -7,6 +7,7 @@ mod desktop;
 mod gfx;
 mod glass;
 mod search;
+mod signin;
 mod taskbar;
 mod win;
 
@@ -32,6 +33,7 @@ const HELP: &str = "glass [option]
   --search    open the search field of the running copy
   --launcher  open the launcher of the running copy
   --controls  open the control panel of the running copy
+  --gate      raise the sign-in gate as its own window
   --notify    post a notification banner (title body)
   --set-credential  ask for a new Glass password (typed twice)
   --credential-status  say whether a Glass password is set (0 = set, 1 = not)
@@ -67,6 +69,7 @@ fn main() {
         "--controls" => {
             win::ask_controls();
         }
+        "--gate" => gate(),
         "--notify" => {
             let title = arg(1);
             let body = arg(2);
@@ -99,6 +102,15 @@ fn spawn(args: &[String]) {
         .args(args)
         .creation_flags(0x0000_0008 | 0x0000_0200)
         .spawn();
+}
+
+/// Raise the sign-in gate as its own program. It ends when the password is right
+/// or stored, when Escape is pressed, or at once when sign-in is turned off.
+fn gate() {
+    if let Err(e) = signin::run() {
+        eprintln!("the gate could not open: {e}");
+        std::process::exit(1);
+    }
 }
 
 /// Ask for a new Glass password twice and store it; the typing is never echoed.

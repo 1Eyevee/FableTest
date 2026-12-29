@@ -3,10 +3,6 @@
 //! salted PBKDF2-SHA256 hash in `%LOCALAPPDATA%\GlassDesktop\gate.cred`. The
 //! password itself is never stored and never logged.
 
-// The gate window (the next milestone) shows the account name and picture; until it
-// arrives, the binary crate counts those pieces as dead code.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use windows::core::Result;
@@ -162,13 +158,22 @@ fn display_name() -> String {
 /// The newest picture in the folders Windows keeps account pictures in.
 fn picture() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA").unwrap_or_default();
+    let programdata = std::env::var_os("PROGRAMDATA").unwrap_or_default();
     let mut found = vec![];
-    for folder in ["AccountPictures", "User Account Pictures"] {
-        let dir = PathBuf::from(&appdata)
-            .join("Microsoft")
-            .join("Windows")
-            .join(folder);
-        found.append(&mut pictures(&dir));
+    // The user's own cached pictures, and the account pictures Windows ships,
+    // which live under ProgramData rather than the roaming folder. A folder
+    // that is not there simply gives nothing.
+    for root in [&appdata, &programdata] {
+        let base = PathBuf::from(root);
+        found.append(&mut pictures(
+            &base
+                .join("Microsoft")
+                .join("Windows")
+                .join("AccountPictures"),
+        ));
+        found.append(&mut pictures(
+            &base.join("Microsoft").join("User Account Pictures"),
+        ));
     }
     newest(&found)
 }

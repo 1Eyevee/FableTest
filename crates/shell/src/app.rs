@@ -107,6 +107,29 @@ enum Act {
     Quit,
 }
 
+/// Put the PC to sleep. The menu's Sleep line and the gate's first power button
+/// both use this, so there is one way to sleep.
+pub fn sleep() {
+    unsafe {
+        SetSuspendState(false, false, false);
+    }
+}
+/// Restart Windows. The menu's Restart line and the gate's second power button.
+pub fn restart() {
+    quiet("shutdown.exe", "/r /t 0");
+}
+/// Shut Windows down. The menu's Shut Down line and the gate's third power button.
+pub fn shutdown() {
+    quiet("shutdown.exe", "/s /t 0");
+}
+/// Start a program without a console window flashing up.
+fn quiet(exe: &str, arg: &str) {
+    let _ = std::process::Command::new(exe)
+        .args(arg.split(' '))
+        .creation_flags(0x0800_0000)
+        .spawn();
+}
+
 /// An open menu: lines to click, and `None` for a dividing line.
 struct Menu {
     glass: Glass,
@@ -1363,13 +1386,6 @@ impl App {
     }
     /// Returns `false` when the program should end.
     fn act(&mut self, a: Act) -> Result<bool> {
-        let quiet = |exe: &str, arg: &str| {
-            // 0x08000000: without a console window flashing up.
-            let _ = std::process::Command::new(exe)
-                .args(arg.split(' '))
-                .creation_flags(0x0800_0000)
-                .spawn();
-        };
         match a {
             Act::Open(exe) if exe == LAUNCHER => self.open_launcher()?,
             Act::Open(exe) => match self
@@ -1404,11 +1420,9 @@ impl App {
                     apps::close(*w);
                 }
             }
-            Act::Sleep => unsafe {
-                SetSuspendState(false, false, false);
-            },
-            Act::Restart => quiet("shutdown.exe", "/r /t 0"),
-            Act::ShutDown => quiet("shutdown.exe", "/s /t 0"),
+            Act::Sleep => sleep(),
+            Act::Restart => restart(),
+            Act::ShutDown => shutdown(),
             Act::Lock => unsafe {
                 let _ = LockWorkStation();
             },

@@ -70,3 +70,15 @@ if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'The guard d
 Start-Process $exe '--quit' -Wait
 Start-Sleep 4
 if (Test-Path $note) { throw 'The taskbar was not given back after a crash' }
+
+# The gate stands only when sign-in is on: with it off, `--gate` paints nothing and
+# ends at once. That is the part that can be checked without a keyboard; the gate
+# itself needs someone to type into it, so it is not raised here.
+"[signin]`nenabled = false" | Set-Content "$home_/config.toml"
+# The gate must not hang this job: if the switch above did not stick, the gate
+# would raise a window and wait for a keyboard that never comes. Say so at once.
+if (-not ((Get-Content -Raw "$home_/config.toml") -match 'enabled = false')) {
+    throw 'The sign-in off switch did not stick; the gate would hang the job'
+}
+$gate = Start-Process $exe '--gate' -Wait -PassThru
+if ($gate.ExitCode -ne 0) { throw 'The gate did not end cleanly with sign-in off' }

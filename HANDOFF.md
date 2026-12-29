@@ -77,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine) done, 4b (credential) done, 4c (gate window) in progress, 4d (lock integration) to come. |
+| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine), 4b (credential) and 4c (gate window) done; 4d (lock integration) to come. |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
@@ -176,6 +176,16 @@ Known shortcuts in stage 3: the volume pop-up needs sound hardware and is skippe
 restarts can hide a fast crash from the smoke test's process check, and make its taskbar-note timing flaky;
 notifications and the volume pop-up can take focus for a moment, so worst case is a stale banner until the next click;
 the switcher and control panel are exercised by hand, not by the smoke test.
+
+Known shortcuts in stage 4 so far: the gate is raised standalone with `--gate` until milestone 4d wires the lock;
+it does not hide the Windows taskbar itself, and its power buttons stand at the very bottom, so on a real PC check
+that the cover sits over the taskbar (the desktop app hides it anyway once 4d lands); the gate takes the keyboard
+through `SetForegroundWindow`, which Windows' foreground lock can refuse — one click on the cover re-focuses it;
+its way out is Escape (and the power buttons), since the Ctrl+Alt+Shift+W hook belongs to the desktop program and
+the gate does not install it — Task Manager stays the system backstop; the gate never closes on losing focus, on
+purpose; a password check that fails for a reason other than a wrong password counts as wrong (fail closed) and
+says so; the account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
+`User Account Pictures`, newest wins.
 
 ## Build and run
 
