@@ -716,9 +716,10 @@ again next month, and your settings and your password are exactly where you left
 
 ### The "remove everything" option
 
-When the uninstaller reaches step 7 it asks: **keep your settings and Glass password, or
-remove everything?** Answer *yes* to keep (the default behaviour); *no* to wipe `config.toml`
-and `gate.cred` as well. (In version 1 this is a yes/no question at uninstall time rather
+When the uninstaller reaches step 7 it asks: **Also remove your Glass Window settings and
+Glass password?** Answer *No* to keep (the default behaviour — `config.toml` and `gate.cred`
+stay, so a reinstall finds everything as you left it); *Yes* to wipe `config.toml` and
+`gate.cred` as well. (In version 1 this is a yes/no question at uninstall time rather
 than a checkbox in the wizard — Inno Setup cannot add a checkbox to its standard
 confirmation; the choice is the same.) If you uninstall from a script silently, the switch
 for wiping is the `GLASS_REMOVECONFIG=1` environment variable.

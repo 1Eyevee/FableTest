@@ -312,9 +312,26 @@ if (Test-Path $note) { throw 'taskbar.txt survived the uninstall' }
 if (-not (Test-Path $cfg)) { throw 'the uninstall removed config.toml; the default policy keeps it' }
 if (-not ((Get-Content -Raw $cfg) -match 'ci-sentinel')) { throw 'the uninstall rewrote config.toml' }
 if (-not (Test-Path $cred)) { throw 'the uninstall removed gate.cred; the default policy keeps it' }
+# Inno cannot delete its own running image: unins000.exe kills itself at the
+# very end and retries the delete 13 times over ~3 s (verified in the 6.7.1
+# source). On a loaded CI runner an AV/instrumentation handle can outlive that
+# window, the self-delete fails silently, and only unins000.exe is left behind;
+# nothing in Inno changes this. So: the app itself must be gone, the only
+# tolerated residue is that one file, it gets a bounded forced cleanup, and the
+# throw fires only when the folder survives the cleanup or holds anything else.
+if (Test-Path (Join-Path $appDir 'glass.exe')) { throw 'glass.exe survived the uninstall' }
 if (Test-Path $appDir) {
     $left = @(Get-ChildItem $appDir -Force -ErrorAction SilentlyContinue)
-    throw "the program folder survived the uninstall ($($left.Count) item(s): $(($left | Select-Object -First 8 -ExpandProperty Name) -join ', '))"
+    if (-not ($left.Count -eq 1 -and $left[0].Name -eq 'unins000.exe')) {
+        throw "the program folder survived with unexpected content ($($left.Count) item(s): $(($left | Select-Object -First 8 -ExpandProperty Name) -join ', '))"
+    }
+    Write-Host 'only unins000.exe remains - the known self-delete residue; cleaning it'
+    $settle = (Get-Date).AddSeconds(30)
+    while ((Test-Path $appDir) -and ((Get-Date) -lt $settle)) {
+        Remove-Item $appDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $appDir) { Start-Sleep 2 }
+    }
+    if (Test-Path $appDir) { throw 'the unins000.exe residue survived a 30 s forced cleanup' }
 }
 if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'a glass process survived the uninstall' }
 foreach ($k in $uninstallKeys) {

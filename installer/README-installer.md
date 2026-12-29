@@ -117,11 +117,11 @@ Standard Inno 6.x constructs, but none compiled. If `iscc` fails on the first CI
 7. `RegQueryStringValue` / `RegDeleteValue` (marker read/delete) — if `RegDeleteValue`
    is absent: skip the delete; the marker is removed by Inno's uninstall undo anyway,
    and a stale marker can only re-trigger the wizard on a *repair* (harmless, visible).
-8. `IntToStr` / `ParamStr`-in-uninstaller / `WizardSilent` — all long-standing
+8. `IntToStr` / `ParamStr`-in-uninstaller — all long-standing
    Inno Pascal primitives; if any fails, the affected piece degrades as per items
    4–7. The earlier risk list also named `GetTickCount` and `AnsiSameText`; both
    are gone from the script (Pascal Script has no clock, and the case-insensitive
-   compare was replaced by `Pos(UpperCase(...))`).
+   compare was replaced by `Pos(UpperCase(...))`). **Caveat, proven by runs 55/57: reading `WizardSilent` in the uninstaller [Code] kills it** (exit 1, nothing deleted), so the config block no longer reads it and branches on the `GLASS_REMOVECONFIG` / `GLASS_UNATTENDED` environment variables instead; the one remaining `WizardSilent` read is in `CurStepChanged` (setup context), which the silent installs prove safe.
 9. `tasklist /NH | findstr glass.exe` probe — verified by reasoning (findstr exit 0 =
    found, 1 = not; no filter means no INFO line; `/NH` suppresses the header). If the
    probe misbehaves on the runner, the fallback is the WMI/PowerShell probe or simply
