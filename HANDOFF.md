@@ -234,6 +234,8 @@ Uninstall runs in one fixed order, before any file is deleted:
    sign-in survived a non-elevated uninstall;
 7. keep-or-wipe `config.toml` and `gate.cred`: a yes/no dialog when interactive, wiped only
    with the `GLASS_REMOVECONFIG=1` environment variable when silent. Both files are **kept by default** — the owner's decision.
+   The CI smoke exercises the keep path (`GLASS_UNATTENDED=1`, set by `.github\smoke.ps1`);
+   the wipe switch is owner-checked in the live test.
 
 The transient files (`taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`, plus the
 `config.toml.tmp` / `gate.cred.tmp` halves of the atomic writes, if a write died

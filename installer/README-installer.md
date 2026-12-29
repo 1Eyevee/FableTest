@@ -185,13 +185,15 @@ Steps (mirrors §8.2's installer section):
 6. **Second pass — remove everything:** reinstall silently, then UninstallString +
    `/SILENT /SUPPRESSMSGBOXES` with `GLASS_REMOVECONFIG=1` in the environment (the `[Code]` silent wipe switch), bounded
    as in step 5. Assert `config.toml` and `gate.cred` gone, transient files gone.
+   *Status: the smoke does not exercise this pass yet; it runs the keep path only
+   (`GLASS_UNATTENDED=1`). The wipe switch is owner-checked in the live test.*
 7. **Cleanup — machine as it started:** remove leftovers under
    `$env:LOCALAPPDATA\GlassWindow` and `$env:LOCALAPPDATA\Programs\GlassWindow`; assert
    Run value, uninstall keys, shortcuts, Winlogon values all absent; no `glass` process.
 
 **Not CI-checkable (§8.3 → HANDOFF):** real reboot into auto sign-in; Microsoft-account
 `DefaultUserName` form; live blur; UAC/SmartScreen; the interactive yes/no
-"remove everything" dialog (CI uses the `GLASS_REMOVECONFIG=1` environment variable); **and per F11: the auto sign-in
+"remove everything" dialog (CI exercises the keep path, `GLASS_UNATTENDED=1`); **and per F11: the auto sign-in
 wizard console path** — CI's piped-stdin test runs inside a console the test controls,
 so the wizard's `start /wait` console, the visible typing exchange, and the failure
 MsgBox are owner-checked only.
@@ -207,7 +209,8 @@ MsgBox are owner-checked only.
    when elevated; 5d probes both), or force per-user another way? §6.2's admin+dialog
    choice is implemented as written; Inno 6 offers no direct way to force HKCU.
 4. **"Remove everything" as yes/no dialog instead of §6.3's checkbox** — accepted for
-   v1 (Inno 6 limitation)? Silent path is the `GLASS_REMOVECONFIG=1` environment variable (5d step 6).
+   v1 (Inno 6 limitation)? Silent wipe path is the `GLASS_REMOVECONFIG=1` environment variable (5d step 6);
+   the CI smoke exercises the keep path (`GLASS_UNATTENDED=1`) only.
 5. **5b suggestion:** make `--autologon off` exit 0 when nothing is set even without
    admin (idempotent undo). The installer already ignores its exit code (F10 step 6),
    so this is polish, not a blocker.
