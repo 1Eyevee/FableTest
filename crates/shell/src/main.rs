@@ -27,6 +27,8 @@ const HELP: &str = "glass [option]
   --restore   bring the Windows taskbar back, whatever happened
   --search    open the search field of the running copy
   --launcher  open the launcher of the running copy
+  --controls  open the control panel of the running copy
+  --notify    post a notification banner (title body)
   --version
 
 The Windows key opens search. Ctrl+Alt+Shift+W brings Windows back at any time.";
@@ -54,6 +56,18 @@ fn main() {
         }
         "--launcher" => {
             win::ask_launcher();
+        }
+        "--controls" => {
+            win::ask_controls();
+        }
+        "--notify" => {
+            let title = arg(1);
+            let body = arg(2);
+            // The message cannot ride the window message, so it is handed over
+            // through a file: title on the first line, body from the second.
+            let path = app::dir().join("notify.txt");
+            let _ = std::fs::write(&path, format!("{title}\n{body}"));
+            win::ask_notify();
         }
         "--restore" => taskbar::restore(&app::note()),
         "--version" => println!("{} {}", glass_core::APP, env!("CARGO_PKG_VERSION")),

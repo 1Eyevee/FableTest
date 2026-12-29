@@ -6,6 +6,16 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Media::Audio::Endpoints::{
+    IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
+};
+use windows::Win32::Media::Audio::{
+    eMultimedia, eRender, waveOutGetNumDevs, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDIO_VOLUME_NOTIFICATION_DATA,
+};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -26,8 +36,17 @@ pub enum Ev {
     Key(isize, u16),
     /// The Windows key was tapped by itself: search opens instead of the Windows Start menu.
     WinKey,
+    /// Alt+Tab was pressed: the app switcher opens instead of Windows' own.
+    AltTab,
     /// The launcher was asked for, from the dock or from `glass --launcher`.
     Launcher,
+    /// The control panel was asked for, from the bar or from `glass --controls`.
+    Controls,
+    /// A notification was asked for, from `glass --notify`.
+    Notify,
+    /// The volume of the default playback endpoint changed: the level, 0 to 100,
+    /// and whether the endpoint is muted.
+    Volume(u8, bool),
     /// One of our windows lost the keyboard.
     Inactive(isize),
     Timer,
@@ -47,12 +66,13 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WOKEN: Cell<bool> = const { Cell::new(false) };
     static TRACKED: Cell<isize> = const { Cell::new(0) };
-    static IDS: Cell<[u32; 5]> = const { Cell::new([0; 5]) };
+    static IDS: Cell<[u32; 9]> = const { Cell::new([0; 9]) };
 }
 
 /// The window the keyboard hook tells, and the message it is sent; set before the thread starts.
 static HOOKED: AtomicIsize = AtomicIsize::new(0);
 static HOOK_MSG: AtomicU32 = AtomicU32::new(0);
+static HOOK_MSG2: AtomicU32 = AtomicU32::new(0);
 
 fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
@@ -90,7 +110,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         (l.0 & 0xffff) as i16 as i32,
         (l.0 >> 16 & 0xffff) as i16 as i32,
     );
-    let [shell, explorer, quit, winkey, launcher] = IDS.get();
+    let [shell, explorer, quit, winkey, launcher, controls, notify, alttab, volume] = IDS.get();
     match m {
         WM_MOUSEMOVE => {
             if TRACKED.replace(me) != me {
@@ -134,7 +154,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         _ if m == explorer && explorer != 0 => push(Ev::Explorer),
         _ if m == quit && quit != 0 => push(Ev::Quit),
         _ if m == winkey && winkey != 0 => push(Ev::WinKey),
+        _ if m == alttab && alttab != 0 => push(Ev::AltTab),
         _ if m == launcher && launcher != 0 => push(Ev::Launcher),
+        _ if m == controls && controls != 0 => push(Ev::Controls),
+        _ if m == notify && notify != 0 => push(Ev::Notify),
+        _ if m == volume && volume != 0 => push(Ev::Volume(w.0 as u8, l.0 != 0)),
         _ => return unsafe { DefWindowProcW(h, m, w, l) },
     }
     LRESULT(0)
@@ -150,8 +174,20 @@ fn quit_message() -> u32 {
 fn winkey_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopWinKey")) }
 }
+fn alttab_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopAltTab")) }
+}
 fn launcher_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenLauncher")) }
+}
+fn controls_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopOpenControls")) }
+}
+fn notify_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopNotify")) }
+}
+fn volume_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("GlassDesktopVolume")) }
 }
 
 pub fn register() -> Result<()> {
@@ -163,6 +199,10 @@ pub fn register() -> Result<()> {
             quit_message(),
             winkey_message(),
             launcher_message(),
+            controls_message(),
+            notify_message(),
+            alttab_message(),
+            volume_message(),
         ]);
         for name in [CLASS, HOST] {
             let wc = WNDCLASSW {
@@ -358,12 +398,29 @@ pub fn ask_search() -> bool {
 pub fn ask_launcher() -> bool {
     notify(launcher_message())
 }
+/// Ask the running copy to open the control panel.
+pub fn ask_controls() -> bool {
+    notify(controls_message())
+}
+/// Ask the running copy to post a notification. The title and body travel in
+/// the file the caller left in `app::dir()`; this only sends the signal.
+pub fn ask_notify() -> bool {
+    notify(notify_message())
+}
 fn notify(msg: u32) -> bool {
-    unsafe {
-        FindWindowW(HOST, None)
-            .and_then(|h| PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)))
-            .is_ok()
+    // The running copy may still be starting up: its host window appears a moment
+    // after the process does, and a command posted before that is lost. Look for
+    // the window a few times before giving up, so `--quit` sent just after a start
+    // (or after the guard restarts a crashed copy) still gets through.
+    for _ in 0..20 {
+        unsafe {
+            if let Ok(h) = FindWindowW(HOST, None) {
+                return PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0)).is_ok();
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    false
 }
 
 /// A thread of its own that watches the keyboard: the Windows key tapped by itself opens search
@@ -372,6 +429,7 @@ fn notify(msg: u32) -> bool {
 pub fn hook(host: isize) -> Result<()> {
     HOOKED.store(host, Ordering::SeqCst);
     HOOK_MSG.store(winkey_message(), Ordering::SeqCst);
+    HOOK_MSG2.store(alttab_message(), Ordering::SeqCst);
     std::thread::Builder::new()
         .name("keys".into())
         .spawn(keys)
@@ -385,6 +443,7 @@ const VK_RWIN: u32 = 0x5C;
 const VK_CONTROL: i32 = 0x11;
 const VK_SHIFT: i32 = 0x10;
 const VK_MENU: i32 = 0x12;
+const VK_TAB: u32 = 0x09;
 
 fn keys() {
     let Ok(hi) = (unsafe { GetModuleHandleW(None) }) else {
@@ -400,6 +459,9 @@ fn keys() {
 
 /// Whether the Windows key is down and we swallowed its press.
 static HELD: AtomicBool = AtomicBool::new(false);
+/// Whether an Alt+Tab press is in flight: its Tab releases are swallowed too, and
+/// Alt's release ends the sequence (it is let through, so Windows does not keep Alt down).
+static TAB_HELD: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n < 0 {
@@ -430,5 +492,122 @@ unsafe extern "system" fn keyboard(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             return LRESULT(1);
         }
     }
+    if k.vkCode == VK_TAB {
+        // Alt+Tab opens the app switcher. Ctrl+Alt+Tab and plain Tab pass through.
+        let alt = unsafe { GetAsyncKeyState(VK_MENU) < 0 };
+        let ctrl = unsafe { GetAsyncKeyState(VK_CONTROL) < 0 };
+        if w.0 == WM_KEYDOWN as usize && alt && !ctrl {
+            TAB_HELD.store(true, Ordering::SeqCst);
+            unsafe {
+                let _ = PostMessageW(
+                    Some(hwnd(HOOKED.load(Ordering::SeqCst))),
+                    HOOK_MSG2.load(Ordering::SeqCst),
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            // Windows' own switcher must not open.
+            return LRESULT(1);
+        }
+        if w.0 == WM_KEYUP as usize && TAB_HELD.load(Ordering::SeqCst) {
+            return LRESULT(1);
+        }
+    }
+    if w.0 == WM_KEYUP as usize && k.vkCode == VK_MENU as u32 {
+        // Alt's release ends the Alt+Tab we swallowed, if one was in flight. Its
+        // press was let through to Windows, so the release is let through too:
+        // swallowing it would leave Alt stuck down, turning every later key into
+        // Alt+key. Resetting is a no-op when no Alt+Tab was swallowed.
+        TAB_HELD.store(false, Ordering::SeqCst);
+    }
     unsafe { CallNextHookEx(None, n, w, l) }
+}
+
+// ---- Volume ----
+
+/// The window the volume thread tells, and the message it is sent; set before the thread starts.
+static VOL_HOST: AtomicIsize = AtomicIsize::new(0);
+static VOL_MSG: AtomicU32 = AtomicU32::new(0);
+
+/// A thread of its own that watches the volume of the default playback endpoint: when it
+/// changes, the host hears about it and the pop-up is shown. The thread stays for the life
+/// of the program, as the COM apartment and the registration live with it. This is a
+/// courtesy, not a necessity: a machine with no sound hardware is skipped by a device
+/// count before the audio stack is touched at all, and any other failure ends the watch
+/// quietly, so the app runs on without it and the Err may be ignored.
+pub fn volume(host: isize) -> Result<()> {
+    VOL_HOST.store(host, Ordering::SeqCst);
+    VOL_MSG.store(volume_message(), Ordering::SeqCst);
+    std::thread::Builder::new()
+        .name("volume".into())
+        .spawn(volume_watch)
+        .map_err(|_| Error::from_thread())?;
+    Ok(())
+}
+
+/// Hears a volume change on the volume thread and tells the host window.
+#[implement(IAudioEndpointVolumeCallback)]
+struct VolumeNotify;
+
+impl IAudioEndpointVolumeCallback_Impl for VolumeNotify_Impl {
+    fn OnNotify(&self, pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
+        if pnotify.is_null() {
+            return Ok(());
+        }
+        let data = unsafe { &*pnotify };
+        let level = (data.fMasterVolume * 100.0).clamp(0.0, 100.0).round() as u8;
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd(VOL_HOST.load(Ordering::SeqCst))),
+                VOL_MSG.load(Ordering::SeqCst),
+                WPARAM(level as usize),
+                LPARAM(data.bMuted.as_bool() as isize),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn volume_watch() {
+    // A machine with no sound hardware has nothing to watch, and its Core
+    // Audio stack may be missing altogether: asking that stack for the
+    // default endpoint can take the whole process down with an access
+    // violation, before any crash file could be written. The old, simple
+    // device count is asked first; it never touches the audio stack. Zero
+    // devices ends the watch quietly and the app runs on without it.
+    if unsafe { waveOutGetNumDevs() } == 0 {
+        return;
+    }
+    // The callback is delivered on this thread's COM apartment.
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        // No COM on this thread: nothing to watch, and nothing made to undo.
+        return;
+    }
+    // A machine may have no default endpoint, or no volume interface, even
+    // with sound hardware. Any of those ends the watch quietly and the app
+    // runs on without it. The apartment was made here, so it is undone on
+    // the way out.
+    if volume_setup().is_err() {
+        unsafe {
+            CoUninitialize();
+        }
+    }
+}
+
+/// Finds the default playback endpoint and signs up for its volume changes,
+/// then stays here: the registration lives as long as this thread does. Every
+/// step can fail on a machine without sound; each failure ends this function
+/// with an Err, and `volume_watch` undoes the apartment.
+fn volume_setup() -> Result<()> {
+    let enumerator = unsafe {
+        CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)?
+    };
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia)? };
+    let endpoint = unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)? };
+    let notify: IAudioEndpointVolumeCallback = VolumeNotify.into();
+    unsafe { endpoint.RegisterControlChangeNotify(&notify)? };
+    // Stay here: the apartment and the registration live as long as this thread does.
+    loop {
+        std::thread::park();
+    }
 }

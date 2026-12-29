@@ -65,6 +65,26 @@ pub fn dir() -> PathBuf {
 pub fn note() -> PathBuf {
     dir().join("taskbar.txt")
 }
+/// The notification payload that `glass --notify` left behind: the title on
+/// the first line, the body from the second on. The file is gone afterwards.
+fn notify_payload() -> (String, String) {
+    let path = dir().join("notify.txt");
+    let payload = std::fs::read_to_string(&path).ok().map(|text| {
+        let mut lines = text.lines();
+        let title = lines.next().unwrap_or_default().to_string();
+        let body = lines.collect::<Vec<_>>().join("\n");
+        (title, body)
+    });
+    let _ = std::fs::remove_file(&path);
+    payload
+        .filter(|(title, _)| !title.is_empty())
+        .unwrap_or_else(|| {
+            (
+                "Test".to_string(),
+                "This is a test notification.".to_string(),
+            )
+        })
+}
 
 /// Something a click can ask for.
 #[derive(Clone, Debug)]
@@ -121,6 +141,44 @@ struct Find {
     sel: usize,
 }
 
+/// The control panel while it is open: a dropdown from the menu bar.
+struct Controls {
+    glass: Glass,
+}
+
+/// The app switcher while it is open: a row of large app icons.
+#[allow(dead_code)]
+struct Switcher {
+    glass: Glass,
+    /// The apps to show, in the order they were opened.
+    apps: Vec<String>,
+    /// The one chosen so far.
+    sel: usize,
+}
+
+/// A notification banner waiting to be shown or already shown.
+#[allow(dead_code)]
+struct Notice {
+    glass: Glass,
+    /// The headline text.
+    title: String,
+    /// The body text, if any.
+    body: String,
+    /// When it was posted, for ordering and fading.
+    at: std::time::Instant,
+}
+
+/// The volume pop-up: a glass overlay that appears when volume changes.
+struct VolumePopUp {
+    glass: Glass,
+    /// The volume level, 0 to 100.
+    level: u8,
+    /// Whether the endpoint is muted.
+    muted: bool,
+    /// When it was last shown or changed, for fading.
+    at: std::time::Instant,
+}
+
 pub struct App {
     gfx: Gfx,
     cfg: Config,
@@ -147,6 +205,14 @@ pub struct App {
     launch: Option<Launch>,
     /// The search field, while it is open.
     find: Option<Find>,
+    /// The control panel, while it is open.
+    controls: Option<Controls>,
+    /// The app switcher, while it is open.
+    switcher: Option<Switcher>,
+    /// Notification banners, newest last.
+    notices: Vec<Notice>,
+    /// The volume pop-up, if it is showing.
+    volume: Option<VolumePopUp>,
 }
 
 fn clock() -> String {
@@ -215,6 +281,10 @@ impl App {
             desk,
             launch: None,
             find: None,
+            controls: None,
+            switcher: None,
+            notices: vec![],
+            volume: None,
         };
         app.bar.shape(
             &app.gfx,
@@ -265,6 +335,10 @@ impl App {
             || self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h)
             || self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h)
             || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
+            || self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h)
+            || self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h)
+            || self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h)
+            || self.notices.iter().any(|n| n.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
 
@@ -318,8 +392,8 @@ impl App {
         let (g, right) = (
             &self.gfx,
             format!(
-                "{}{}",
-                battery().map_or(String::new(), |b| format!("{b}%      ")),
+                "{}{} ⚙",
+                battery().map_or(String::new(), |b| format!("{b}%  ")),
                 self.clock
             ),
         );
@@ -966,6 +1040,324 @@ impl App {
         Ok(true)
     }
 
+    /// Open the control panel as a dropdown from the menu bar, on the right.
+    fn open_controls(&mut self) -> Result<()> {
+        if self.controls.is_some() {
+            return Ok(());
+        }
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.controls = Some(Controls { glass });
+        self.place_controls()?;
+        win::focus(self.controls.as_ref().map_or(0, |c| c.glass.hwnd));
+        Ok(())
+    }
+    /// Size the control panel for its contents, put it in place, and paint it.
+    fn place_controls(&mut self) -> Result<()> {
+        const EDGE: f32 = 12.0;
+        const W: f32 = 280.0;
+        let Some(c) = self.controls.as_mut() else {
+            return Ok(());
+        };
+        let k = c.glass.scale;
+        // Height will depend on contents; for now a fixed size.
+        let h = 320.0;
+        let (sw, _, _) = win::screen();
+        let (pw, ph) = ((W * k) as i32, (h * k) as i32);
+        // Position below the menu bar, on the right side.
+        let x = sw - pw - (20.0 * k) as i32;
+        let y = (BAR_H * k) as i32 + (4.0 * k) as i32;
+        c.glass.place((x, y, pw, ph))?;
+        let (gw, gh) = c.glass.size();
+        c.glass.shape(
+            &self.gfx,
+            rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+            12.0,
+        )?;
+        self.paint_controls()
+    }
+    /// Paint the control panel contents.
+    fn paint_controls(&self) -> Result<()> {
+        let Some(c) = &self.controls else {
+            return Ok(());
+        };
+        let (w, _) = c.glass.size();
+        c.glass.paint(&self.gfx, |p| {
+            // Placeholder contents for now.
+            p.text(
+                "Control Panel",
+                rect(12.0, 12.0, w - 24.0, 24.0),
+                14.0,
+                700,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Wi-Fi",
+                rect(12.0, 48.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Bluetooth",
+                rect(12.0, 76.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Sound",
+                rect(12.0, 104.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Brightness",
+                rect(12.0, 132.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+            p.text(
+                "Dark / Light",
+                rect(12.0, 160.0, w - 24.0, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Left,
+            );
+        })
+    }
+
+    /// Open the app switcher: a row of large app icons in the centre of the screen.
+    fn open_switcher(&mut self) -> Result<()> {
+        if self.switcher.is_some() {
+            return Ok(());
+        }
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        // Gather the running apps (excluding ours).
+        let apps = apps::windows()
+            .into_iter()
+            .filter(|w| !self.ours(w.hwnd))
+            .map(|w| w.exe)
+            .collect();
+        self.switcher = Some(Switcher {
+            glass,
+            apps,
+            sel: 0,
+        });
+        self.place_switcher()?;
+        win::focus(self.switcher.as_ref().map_or(0, |s| s.glass.hwnd));
+        Ok(())
+    }
+    /// Size the app switcher for its apps, put it in the centre, and paint it.
+    fn place_switcher(&mut self) -> Result<()> {
+        const EDGE: f32 = 18.0;
+        const ICON: f32 = 96.0;
+        const GAP: f32 = 24.0;
+        let Some(s) = self.switcher.as_mut() else {
+            return Ok(());
+        };
+        let k = s.glass.scale;
+        let n = s.apps.len().max(1);
+        let w = (n as f32 * (ICON + GAP) - GAP + 2.0 * EDGE).max(300.0);
+        let h = ICON + 2.0 * EDGE + 40.0;
+        let (sw, sh, _) = win::screen();
+        let (pw, ph) = ((w * k) as i32, (h * k) as i32);
+        let x = (sw - pw) / 2;
+        let y = (sh - ph) / 2;
+        s.glass.place((x, y, pw, ph))?;
+        let (gw, gh) = s.glass.size();
+        s.glass.shape(
+            &self.gfx,
+            rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+            16.0,
+        )?;
+        self.paint_switcher()
+    }
+    /// Paint the app switcher contents.
+    fn paint_switcher(&self) -> Result<()> {
+        let Some(s) = &self.switcher else {
+            return Ok(());
+        };
+        let (w, h) = s.glass.size();
+        s.glass.paint(&self.gfx, |p| {
+            const ICON: f32 = 96.0;
+            const GAP: f32 = 24.0;
+            let n = s.apps.len().max(1);
+            let total = n as f32 * (ICON + GAP) - GAP;
+            let x0 = (w - total) / 2.0;
+            for (i, exe) in s.apps.iter().enumerate() {
+                let x = x0 + i as f32 * (ICON + GAP);
+                let y = (h - (ICON + 40.0)) / 2.0;
+                let r = rect(x, y, ICON, ICON);
+                // Highlight the chosen one.
+                if i == s.sel {
+                    p.fill(r.inset(4.0), 10.0, Color::WHITE.alpha(0.25));
+                }
+                // Placeholder: just the first letter of the app name.
+                let name = apps::name(exe);
+                let letter = name.chars().take(1).collect::<String>().to_uppercase();
+                p.fill(r, 12.0, Color::WHITE.alpha(0.15));
+                p.text(&letter, r, ICON * 0.5, 600, TEXT, Align::Center);
+                // The name under the icon.
+                let t = fit(&self.gfx, &name, ICON + GAP, 11.0, 400);
+                p.text(
+                    &t,
+                    rect(x - GAP / 2.0, y + ICON + 4.0, ICON + GAP, 16.0),
+                    11.0,
+                    400,
+                    TEXT.alpha(0.8),
+                    Align::Center,
+                );
+            }
+        })
+    }
+
+    /// Post a notification: a glass banner in the top right that fades after a few seconds.
+    fn post_notice(&mut self, title: &str, body: &str) -> Result<()> {
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.notices.push(Notice {
+            glass,
+            title: title.to_string(),
+            body: body.to_string(),
+            at: std::time::Instant::now(),
+        });
+        let hwnd = self.notices.last().map_or(0, |n| n.glass.hwnd);
+        self.place_notices()?;
+        // Show the new banner without stealing the keyboard from whatever is open.
+        win::show(hwnd, true);
+        Ok(())
+    }
+    /// Size and place every notification banner, then paint them.
+    fn place_notices(&mut self) -> Result<()> {
+        const EDGE: f32 = 16.0;
+        const W: f32 = 320.0;
+        const H: f32 = 80.0;
+        const GAP: f32 = 8.0;
+        let (sw, _, _) = win::screen();
+        let k = self.bar.scale;
+        let (pw, ph) = ((W * k) as i32, (H * k) as i32);
+        // Stack them from the top right, newest at the bottom of the stack.
+        for (i, n) in self.notices.iter_mut().enumerate() {
+            let y = (EDGE + i as f32 * (H + GAP)) * k;
+            let x = sw - pw - (EDGE * k) as i32;
+            n.glass.place((x, y as i32, pw, ph))?;
+            let (gw, gh) = n.glass.size();
+            n.glass.shape(
+                &self.gfx,
+                rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+                12.0,
+            )?;
+        }
+        self.paint_notices()
+    }
+    /// Paint every notification banner.
+    fn paint_notices(&self) -> Result<()> {
+        for n in &self.notices {
+            let (w, _) = n.glass.size();
+            n.glass.paint(&self.gfx, |p| {
+                p.text(
+                    &n.title,
+                    rect(12.0, 12.0, w - 24.0, 24.0),
+                    14.0,
+                    700,
+                    TEXT,
+                    Align::Left,
+                );
+                p.text(
+                    &n.body,
+                    rect(12.0, 40.0, w - 24.0, 32.0),
+                    12.0,
+                    400,
+                    TEXT.alpha(0.8),
+                    Align::Left,
+                );
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Show the volume pop-up: a glass overlay with a volume bar.
+    fn show_volume(&mut self, level: u8, muted: bool) -> Result<()> {
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.volume = Some(VolumePopUp {
+            glass,
+            level,
+            muted,
+            at: std::time::Instant::now(),
+        });
+        self.place_volume()?;
+        // Show the pop-up without taking the keyboard from whatever is open.
+        let hwnd = self.volume.as_ref().map_or(0, |v| v.glass.hwnd);
+        win::show(hwnd, true);
+        Ok(())
+    }
+    /// Size and place the volume pop-up, then paint it.
+    fn place_volume(&mut self) -> Result<()> {
+        const EDGE: f32 = 16.0;
+        const W: f32 = 200.0;
+        const H: f32 = 120.0;
+        let (sw, sh, _) = win::screen();
+        let k = self.bar.scale;
+        let (pw, ph) = ((W * k) as i32, (H * k) as i32);
+        // Centre it on the screen.
+        let x = (sw - pw) / 2;
+        let y = (sh - ph) / 2;
+        if let Some(v) = self.volume.as_mut() {
+            v.glass.place((x, y, pw, ph))?;
+            let (gw, gh) = v.glass.size();
+            v.glass.shape(
+                &self.gfx,
+                rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+                16.0,
+            )?;
+        }
+        self.paint_volume()
+    }
+    /// Paint the volume pop-up: a bar and the percentage, or that it is muted.
+    fn paint_volume(&self) -> Result<()> {
+        let Some(v) = &self.volume else {
+            return Ok(());
+        };
+        let (w, h) = v.glass.size();
+        v.glass.paint(&self.gfx, |p| {
+            const BAR_H: f32 = 24.0;
+            const BAR_W: f32 = 160.0;
+            let x = (w - BAR_W) / 2.0;
+            let y = (h - BAR_H) / 2.0;
+            // Background bar.
+            p.fill(rect(x, y, BAR_W, BAR_H), 8.0, Color::WHITE.alpha(0.15));
+            // Filled part: nothing at all when muted.
+            let shown = if v.muted { 0 } else { v.level };
+            let fill = (shown as f32 / 100.0) * BAR_W;
+            p.fill(rect(x, y, fill, BAR_H), 8.0, Color::WHITE.alpha(0.6));
+            // The level, or that it is muted.
+            let text = if v.muted {
+                "Muted".to_string()
+            } else {
+                format!("{}%", v.level)
+            };
+            p.text(
+                &text,
+                rect(x, y + BAR_H + 8.0, BAR_W, 20.0),
+                12.0,
+                500,
+                TEXT,
+                Align::Center,
+            );
+        })
+    }
+
     fn save(&self) {
         let _ = std::fs::write(dir().join("config.toml"), self.cfg.to_text());
     }
@@ -1055,6 +1447,13 @@ impl App {
             }
             Ev::Down(h, _, x, _) if h == self.bar.hwnd && (x as f32 / k) < 42.0 => {
                 self.system_menu()?
+            }
+            Ev::Down(h, _, x, _) if h == self.bar.hwnd => {
+                // The gear icon on the far right opens the control panel.
+                let (w, _) = self.bar.size();
+                if (x as f32 / k) > w - 40.0 {
+                    self.open_controls()?;
+                }
             }
             Ev::Move(h, x, y) if self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h) => {
                 let m = self.menu.as_mut().unwrap();
@@ -1212,12 +1611,78 @@ impl App {
             Ev::Inactive(h) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => {
                 self.find = None
             }
-            // The Windows key was tapped, or the launcher was asked for.
+            Ev::Key(h, 0x1B) if self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h) => {
+                self.controls = None
+            }
+            Ev::Inactive(h) if self.controls.as_ref().is_some_and(|c| c.glass.hwnd == h) => {
+                self.controls = None
+            }
+            Ev::Key(h, 0x1B) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
+                self.volume = None
+            }
+            Ev::Inactive(h) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
+                self.volume = None
+            }
+            Ev::Key(h, 0x1B) if self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                self.switcher = None
+            }
+            Ev::Inactive(h) if self.switcher.as_ref().is_some_and(|s| s.glass.hwnd == h) => {
+                self.switcher = None
+            }
+            Ev::Down(h, _, _, _) if self.notices.iter().any(|n| n.glass.hwnd == h) => {
+                // Click on a notification dismisses it.
+                self.notices.retain(|n| n.glass.hwnd != h);
+            }
+            Ev::Down(h, _, _, _) if self.volume.as_ref().is_some_and(|v| v.glass.hwnd == h) => {
+                // A click on the volume pop-up puts it away.
+                self.volume = None;
+            }
+            // The Windows key was tapped, Alt+Tab was pressed, or the launcher was asked for.
             Ev::WinKey => self.open_find()?,
+            Ev::AltTab => self.open_switcher()?,
             Ev::Launcher => self.open_launcher()?,
+            Ev::Controls => self.open_controls()?,
+            Ev::Notify => {
+                let (title, body) = notify_payload();
+                self.post_notice(&title, &body)?;
+            }
+            // The volume of the sound endpoint changed: show the pop-up, or move the
+            // one that is already there and start its fade again.
+            Ev::Volume(level, muted) => {
+                if self.volume.is_some() {
+                    if let Some(v) = self.volume.as_mut() {
+                        v.level = level;
+                        v.muted = muted;
+                        v.at = std::time::Instant::now();
+                    }
+                    self.paint_volume()?;
+                } else {
+                    self.show_volume(level, muted)?;
+                }
+            }
             Ev::Timer => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());
+                }
+                // Banners fade away a few seconds after they were posted.
+                let stale = self
+                    .notices
+                    .iter()
+                    .any(|n| n.at.elapsed() >= std::time::Duration::from_secs(5));
+                if stale {
+                    self.notices
+                        .retain(|n| n.at.elapsed() < std::time::Duration::from_secs(5));
+                    if !self.notices.is_empty() {
+                        self.place_notices()?;
+                    }
+                }
+                // The volume pop-up fades a few seconds after the last change.
+                if self
+                    .volume
+                    .as_ref()
+                    .is_some_and(|v| v.at.elapsed() >= std::time::Duration::from_secs(3))
+                {
+                    self.volume = None;
                 }
                 // The desktop files can change while we are not looking.
                 let mut changed = false;
@@ -1262,6 +1727,9 @@ impl App {
                 self.launch = None;
                 if self.find.is_some() {
                     self.place_find()?;
+                }
+                if self.volume.is_some() {
+                    self.place_volume()?;
                 }
                 self.take_screen();
             }
@@ -1337,11 +1805,13 @@ fn web(phrase: &str) -> String {
 pub fn run(trial: bool) -> Result<()> {
     win::register()?;
     let host = win::host(true)?;
+    // A thread of its own watches the volume of the sound endpoint. Watching is
+    // a courtesy, not a necessity: a machine with no sound, or one where the
+    // thread cannot start, runs on without it, so a failure here is let pass.
+    let _ = win::volume(host);
     // A thread of its own watches the Windows key, but only when we are in charge of the screen.
     if !trial {
         win::hook(host)?;
-    } else {
-        let _ = host;
     }
     let mut app = App::new(trial)?;
     let mut msg = MSG::default();
