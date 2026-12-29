@@ -77,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine), 4b (credential) and 4c (gate window) done; 4d (lock integration) built and under review. |
+| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine), 4b (credential), 4c (gate window) and 4d (lock integration, plus the hatch watch that lifts the cover when the desktop is gone) built and reviewed; CI pending. |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
@@ -184,10 +184,13 @@ hook swallows), by `--lock`, and by a real unlock of the Windows session; while 
 gate lives, the desktop raises it again within a second, so a killed or crashed gate comes back by itself. It does
 not hide the Windows taskbar itself, and its power buttons stand at the very bottom, so on a real PC check that the
 cover sits over the taskbar. The gate takes the keyboard through `SetForegroundWindow`, which Windows' foreground
-lock can refuse — one click on the cover re-focuses it. Its way out is Escape (and the power buttons): Ctrl+Alt+Shift+W
-ends the desktop program, but the gate stands until Escape or Task Manager, which stays the system backstop. The gate
-never closes on losing focus, on purpose, and a Win tap while it is up still opens search behind the cover, which
-leaves the gate alone. A password check that fails for a reason other than a wrong password counts as wrong (fail
+lock can refuse — one click on the cover re-focuses it. Its way out is Escape (and the power buttons), and it lifts
+itself too: when the desktop's host window has been gone for over five seconds — the hatch, a quit, or a guard that
+gave up — the cover comes off, while a crash the guard answers in well under a second never outlasts the grace. The
+gate never closes on losing focus, on purpose, and a Win tap while it is up still opens search behind the cover,
+which leaves the gate alone. A gate that dies without cleaning up — a hard crash or a kill — leaves its marker
+standing, and the desktop then raises it every second until the desktop itself is gone or sign-in is switched off;
+a strike counter mirroring the guard's is a fast-follow candidate. A password check that fails for a reason other than a wrong password counts as wrong (fail
 closed) and says so. Waking from sleep re-covers the session only when the wake passes through a real lock and
 unlock. The account picture is looked for in the roaming `AccountPictures` folder and ProgramData's
 `User Account Pictures`, newest wins.

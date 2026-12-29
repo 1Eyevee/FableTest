@@ -247,10 +247,59 @@ struct View {
     hover: Option<usize>,
 }
 
+/// How long the desktop's host window may be missing before the cover lifts.
+/// The guard answers a crash in well under a second, so anything past this is
+/// the desktop being gone for good: the hatch, a quit, or a guard that gave up.
+const HOST_GRACE_MS: u64 = 5_000;
+
+/// The desktop's host window, watched so the cover lifts when the desktop is
+/// gone for good. The watch arms the first time the window is seen; a gate
+/// raised with no desktop at all never arms, and never lifts on its own.
+struct HostWatch {
+    armed: bool,
+    gone_since: Option<u64>,
+}
+
+/// What one look at the host window says: stay up, or lift the cover.
+#[derive(PartialEq, Debug)]
+enum Watch {
+    Stay,
+    Lift,
+}
+
+impl HostWatch {
+    fn new(host_present: bool) -> Self {
+        HostWatch {
+            armed: host_present,
+            gone_since: None,
+        }
+    }
+    /// One look, at `now` milliseconds. The grace runs from the first miss;
+    /// the window coming back resets it, so a crash the guard restarts never
+    /// outlasts it.
+    fn step(&mut self, host_present: bool, now: u64) -> Watch {
+        if host_present {
+            self.armed = true;
+            self.gone_since = None;
+            return Watch::Stay;
+        }
+        if !self.armed {
+            return Watch::Stay;
+        }
+        let since = *self.gone_since.get_or_insert(now);
+        if now.saturating_sub(since) >= HOST_GRACE_MS {
+            Watch::Lift
+        } else {
+            Watch::Stay
+        }
+    }
+}
+
 /// Run the gate as its own program. It paints nothing and ends at once when
 /// sign-in is turned off in the config, or when a gate is already up; otherwise
 /// it raises the full-screen cover and stays until the password is right or
-/// stored, until Escape, or until Windows ends the session.
+/// stored, until Escape, until the desktop is gone — the hatch, a quit, or a
+/// guard that gave up — or until Windows ends the session.
 pub fn run() -> Result<()> {
     let name: Vec<u16> = SINGLE.encode_utf16().chain([0]).collect();
     unsafe {
@@ -291,6 +340,7 @@ pub fn run() -> Result<()> {
     };
     let mut glass = Glass::new(&gfx, (0, 0, w, h), k, true, cfg.live_glass)?;
     let mut shown = (view.gate.hint(now_ms()), caret_on(now_ms()));
+    let mut watch = HostWatch::new(win::host_present());
     paint(&glass, &gfx, &view, now_ms())?;
     win::focus(glass.hwnd);
     unsafe {
@@ -362,6 +412,12 @@ pub fn run() -> Result<()> {
                     }
                 }
                 Ev::Timer => {
+                    // The desktop gone for good lifts the cover: the hatch, a
+                    // quit, or a guard that gave up. A crash the guard answers
+                    // in well under a second never outlasts the grace.
+                    if watch.step(win::host_present(), now) == Watch::Lift {
+                        return Ok(());
+                    }
                     let hint = view.gate.hint(now);
                     let blink = caret_on(now);
                     // Only a changed hint, or a caret flip while the field takes
@@ -601,6 +657,37 @@ fn paint(glass: &Glass, gfx: &Gfx, v: &View, now: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gate_with_no_desktop_never_lifts_on_its_own() {
+        let mut w = HostWatch::new(false);
+        for t in 0..60_000 {
+            assert_eq!(w.step(false, t), Watch::Stay, "at {t} ms");
+        }
+    }
+    #[test]
+    fn the_cover_lifts_when_the_desktop_stays_gone() {
+        let mut w = HostWatch::new(true);
+        assert_eq!(w.step(false, 1_000), Watch::Stay);
+        assert_eq!(w.step(false, 1_000 + HOST_GRACE_MS - 500), Watch::Stay);
+        assert_eq!(w.step(false, 1_000 + HOST_GRACE_MS), Watch::Lift);
+    }
+    #[test]
+    fn a_desktop_that_comes_back_resets_the_grace() {
+        let mut w = HostWatch::new(true);
+        w.step(false, 1_000);
+        w.step(true, 2_000); // the guard restarted it in time
+        assert_eq!(w.step(false, 3_000), Watch::Stay);
+        assert_eq!(w.step(false, 3_000 + HOST_GRACE_MS - 1), Watch::Stay);
+        assert_eq!(w.step(false, 3_000 + HOST_GRACE_MS), Watch::Lift);
+    }
+    #[test]
+    fn a_desktop_seen_later_arms_the_watch() {
+        let mut w = HostWatch::new(false);
+        w.step(true, 500);
+        assert_eq!(w.step(false, 1_000), Watch::Stay);
+        assert_eq!(w.step(false, 1_000 + HOST_GRACE_MS), Watch::Lift);
+    }
 
     /// Type a line, one character at a time.
     fn type_line(g: &mut Gate, line: &str, now: u64) {

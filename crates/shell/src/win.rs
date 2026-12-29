@@ -433,6 +433,12 @@ pub fn ask_notify() -> bool {
 pub fn ask_gate() -> bool {
     notify(gate_message())
 }
+/// Whether the desktop's host window is up. The gate watches this: when the
+/// desktop is gone for good — the hatch, a quit, or a guard that gave up — the
+/// cover should lift with it.
+pub fn host_present() -> bool {
+    unsafe { FindWindowW(HOST, None) }.is_ok()
+}
 fn notify(msg: u32) -> bool {
     // The running copy may still be starting up: its host window appears a moment
     // after the process does, and a command posted before that is lost. Look for
