@@ -288,7 +288,9 @@ if ($code -ne 0) {
             "$_ => " + $(if ($v) { $v } else { 'absent' })
         }) -join ' | '
         $still = (Get-Process glass -ErrorAction SilentlyContinue | Measure-Object).Count
-        throw "the silent uninstall exited with $code; folder still there, $still glass process(es); entries: $keys"
+        $left = @(Get-ChildItem $appDir -ErrorAction SilentlyContinue)
+        $runv = [bool](Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow
+        throw "the silent uninstall exited with $code; folder still there ($($left.Count) file(s): $(($left | Select-Object -First 6 -ExpandProperty Name) -join ', ')), $still glass process(es), Run value kept: $runv; entries: $keys"
     }
     Write-Host "the uninstaller exited with $code, but the uninstall completed anyway (the folder is gone)"
 }
