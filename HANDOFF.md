@@ -17,6 +17,11 @@ The owner said on 2026-12-28, in capitals: do not run anything on their PC, do n
 anything there. Build in the cloud only. Test only on GitHub's Windows machines. The owner installs and runs the finished
 program themselves, when they choose to. Do not ask to connect to the PC.
 
+**Owner update:** the owner cannot live-test yet — all build work runs first (stage 5, the stage-6 guide draft, and the
+recorded fast-follows). When everything is done, the owner will plug the agent in with full access to the PC for the
+live tests, screenshots and any fixes. Until that plug-in happens, this hard limit stays fully in force: nothing is
+installed, run, or changed on the owner's machine.
+
 ## Decisions the owner made
 
 | Question | Decision |
@@ -226,16 +231,22 @@ cargo fmt --all --check
 
 ## Next steps, in order
 
-1. Stage 3's CI passed (run 35, commit `d567f43`). After each push, read the `pictures` artifact
-   (`before`, `desktop`, `search`, `winkey`, `launcher`, `after`).
-2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
-   Say so plainly when handing over; the owner will see it first when they run it themselves.
-3. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2, then 3.
-4. Stage 4 is being built on branch `stage-4-signin`, in the milestones above. The plan is in
-   `docs/stage-4-signin-plan.md`.
-5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The guide (stage 6)
-   should use screenshots from the CI run.
+1. Stage 5 is being built on branch `stage-5-installer` — milestones 5a (settings window), 5b (start with
+   Windows + auto sign-in), 5c (installer, landed), 5d (CI checks) and 4e (credential hardening), each in its
+   own worktree; the parent integrates, runs the gauntlet and pushes.
+2. Stage 6 guide: draft the structure and text with placeholder images first. Runners can capture windows
+   (stage 3's `pictures` artifact proves it) but have no real GPU blur, so the finished guide uses pictures
+   from the owner's PC.
+3. Owner-access phase, after all build work: live-test everything — gate, lock, auto sign-in at boot, installer
+   and uninstaller, live glass — fix what is found, take the screenshots, re-run the drill.
+4. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2,
+   then 3, then 4, then 5. Fast-follows recorded by the audits (the guard-restart mutex race, the gate
+   strike counter) land right after the stage-5 integration, before the access phase.
+5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The
+   guide uses pictures from the owner's PC, captured during the access phase.
 
 ## Licence
 
-`Cargo.toml` says MIT. That was a placeholder choice, not the owner's decision. Ask before publishing.
+`Cargo.toml` says MIT, and the owner has since confirmed it — the licence is MIT. The canonical text lives at
+`installer/LICENSE.txt` (the installer wizard shows it); a copy goes to the repo root at integration so GitHub
+displays it.
