@@ -272,6 +272,9 @@ $uninsExe = $uninstall.Trim('"').Trim()
 # clearing any stale file first keeps the dump honest.
 $trace = Join-Path $env:TEMP 'glass-uninstall-trace.txt'
 Remove-Item $trace -ErrorAction SilentlyContinue
+# The uninstall is unattended: the iss keeps config by default and skips its
+# settings question only when this variable is in the environment.
+$env:GLASS_UNATTENDED = '1'
 $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
 $code = Wait-Exit $p 180000 'the silent uninstall'
 # A non-zero exit is not thrown at once: when the uninstall must run elevated it
@@ -309,7 +312,10 @@ if (Test-Path $note) { throw 'taskbar.txt survived the uninstall' }
 if (-not (Test-Path $cfg)) { throw 'the uninstall removed config.toml; the default policy keeps it' }
 if (-not ((Get-Content -Raw $cfg) -match 'ci-sentinel')) { throw 'the uninstall rewrote config.toml' }
 if (-not (Test-Path $cred)) { throw 'the uninstall removed gate.cred; the default policy keeps it' }
-if (Test-Path $appDir) { throw 'the program folder survived the uninstall' }
+if (Test-Path $appDir) {
+    $left = @(Get-ChildItem $appDir -Force -ErrorAction SilentlyContinue)
+    throw "the program folder survived the uninstall ($($left.Count) item(s): $(($left | Select-Object -First 8 -ExpandProperty Name) -join ', '))"
+}
 if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'a glass process survived the uninstall' }
 foreach ($k in $uninstallKeys) {
     if ((Get-ItemProperty $k -ErrorAction SilentlyContinue).UninstallString) { throw "the uninstall entry survived in $k" }

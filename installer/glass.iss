@@ -264,22 +264,27 @@ begin
   Trace('F');
 
   { 6. §6.3 step 5: keep config.toml + gate.cred by default; "remove everything" on
-       request. Interactive: yes/no question (Inno 6 cannot put a checkbox on its
-       standard uninstall confirmation — this dialog is the v1 substitute).
-       Silent: keeps by default; wipes only when the caller sets the environment
-       variable GLASS_REMOVECONFIG=1 (5d's second pass: UninstallString + /SILENT
-       with that variable in the environment). }
+       request. The old design branched on WizardSilent here - run 57's trace
+       proved that READING it kills the uninstaller (S lands, neither branch
+       does), which is why runs 51-57 all died in this block. The branch now
+       keys off environment variables an unattended caller sets instead:
+       GLASS_REMOVECONFIG=1 - wipe the two files (5d's second pass);
+       GLASS_UNATTENDED=1 - keep by default and never ask (CI, scripts).
+       Neither set - the interactive owner gets the yes/no question (Inno 6
+       cannot put a checkbox on its standard uninstall confirmation; the dialog
+       is the v1 substitute). }
   DataDir := ExpandConstant('{localappdata}\{#MyDataDir}');
   Trace('H');
-  { bisect letters: S before the branch, Z in the silent path, Y after the env
-    read, N in the interactive path, M after the dialog }
   RemoveEverything := False;
   Trace('S');
-  if WizardSilent then
+  if GetEnv('GLASS_REMOVECONFIG') = '1' then
   begin
-    Trace('Z');
-    RemoveEverything := GetEnv('GLASS_REMOVECONFIG') = '1';
-    Trace('Y');
+    Trace('W');
+    RemoveEverything := True;
+  end
+  else if GetEnv('GLASS_UNATTENDED') = '1' then
+  begin
+    Trace('U');
   end
   else
   begin
