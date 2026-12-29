@@ -1,6 +1,6 @@
 # Stage 5 plan: settings window, installer, uninstaller, start with Windows
 
-Status: proposed 2026-12-28, on branch `stage-4-signin` (HEAD `74f868f`). Nothing here is built yet.
+Status: in progress — §10's questions are answered; 5a, 5b and 5c are building in parallel worktrees on branch `stage-5-installer`.
 This is the plan for the last build stage before the guide: a settings window that edits the
 config, the start-with-Windows and auto sign-in mechanism the stage 4 plan left to stage 5, and
 the installer and uninstaller that put `glass.exe` on the owner's PC — built and tested on
@@ -427,6 +427,8 @@ Said plainly, as HANDOFF requires:
 | The uninstaller hangs on a wedged glass copy | Every uninstall step is bounded with a timeout and a `throw`; `--quit`/`--restore` run first so the taskbar comes back even if the rest fails. |
 
 ## 10. Open questions for the owner
+
+**Owner answers, recorded:** (1) The name is **Glass Window** — confirmed, and the rename has landed in the code and docs. (2) Licence: **MIT**, confirmed. (3) Install location: **per-user**, `{localappdata}\Programs\GlassWindow`, confirmed. (4) Uninstall **keeps** `config.toml` and `gate.cred` by default, with a "remove everything" checkbox, confirmed. (5) Deferred as recommended — auto sign-in stays installer-only in v1. (6) and (7) stand as written. The items below are kept for history.
 
 1. **The name.** "Glass Window" is a working name; it lives in `APP`
    (`crates/core/src/lib.rs`), the config's `name`, the shortcuts, and the installer. When

@@ -1,6 +1,6 @@
 # Glass Window: handoff
 
-Last updated 2026-12-29, stage 3 complete. This file is enough to continue the work without any other context.
+Last updated 2026-12-29, stage 4 complete and stage 5 under way. This file is enough to continue the work without any other context.
 
 ## The goal
 
@@ -8,8 +8,8 @@ An installable, macOS-inspired "liquid glass" desktop for Windows 11 that replac
 attached to it. The owner should not be able to tell that Windows is underneath, but Windows stays the backbone so that every
 Windows app still runs. It should look like their own operating system, including their own sign-in screen.
 
-"Glass Window" is a working name. The owner may choose another; it lives in `APP` in `crates/core/src/lib.rs` and in the
-`name` setting.
+The owner has named the product: **Glass Window**. It lives in `APP` in `crates/core/src/lib.rs` and in the
+`name` setting; the crate's package name stays `glass-desktop` so `Cargo.lock` is never churned.
 
 ## Hard limit: nothing touches the owner's PC
 
@@ -30,9 +30,12 @@ program themselves, when they choose to. Do not ask to connect to the PC.
 | Sign-in approach (2026-12-29) | Auto sign-in at boot plus a full-screen glass gate (option 1). The owner accepted: the password stored for auto sign-in (set by the owner at install, stage 5), the gate being a cover over an already-unlocked session, and Ctrl+Alt+Del / Ctrl+Alt+Shift+W staying able to expose the desktop. |
 | Account (2026-12-29) | Microsoft account. Its password cannot be checked by `LogonUserW`, so the gate checks a PIN or password the owner sets in Glass Window, stored as a salted hash in `%LOCALAPPDATA%\GlassWindow\`. |
 | Lock (2026-12-29) | The menu's **Lock** shows the glass gate. A separate **Lock for real** item calls the Windows lock screen (`LockWorkStation`). |
+| Product name | **Glass Window** — confirmed by the owner; code, docs and later the shortcuts and installer all carry it. |
+| Licence | MIT — confirmed by the owner (it had been a placeholder). |
+| Stage 5 install | Per-user install to `{localappdata}\Programs\GlassWindow` via Inno Setup 6; uninstall keeps `config.toml` and `gate.cred` by default with a "remove everything" checkbox; the auto sign-in password is typed by the owner at install time. |
 
-The stage 4 plan is `docs/stage-4-signin-plan.md`.
-**Still open:** the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
+The stage 4 plan is `docs/stage-4-signin-plan.md`; the stage 5 plan is `docs/stage-5-plan.md`.
+**Settled:** the name (Glass Window) and the licence (MIT), plus the stage 5 install decisions in the table above.
 
 ## What no program can hide
 
@@ -78,7 +81,7 @@ Safety rules, which are part of the design:
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
 | 4 | Sign-in screen and lock | **Built and smoke-tested on GitHub's Windows machine** (run 41, commit `e75c08d`): 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration + the hatch watch). The gate itself awaits the owner's first live test. Pull request 4, waiting for the owner to merge. |
-| 5 | Settings window, installer, uninstaller, start with Windows | Not started |
+| 5 | Settings window, installer, uninstaller, start with Windows | **Under way**: planned in `docs/stage-5-plan.md`; the owner answered every open question (name, licence, install location, uninstall behaviour); 5a, 5b and 5c are building in parallel worktrees. |
 | 6 | Guide with pictures | Not started |
 
 ## What exists now
