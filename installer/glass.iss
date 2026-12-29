@@ -183,7 +183,7 @@ begin
 end;
 
 { §6.3, reordered per audit finding F10. Runs at usUninstall — before ANY file is
-  deleted, so {app}\glass.exe still exists — in one place so the order is exactly:
+  deleted, so the installed glass.exe still exists — in one place so the order is exactly:
   bounded --quit -> WAIT for the process to exit -> taskkill /F (main AND guard,
   same image name) -> bounded confirmation -> loud warning if still alive (never a
   silent "proceed") -> --restore (now nothing can re-hide the taskbar) ->
