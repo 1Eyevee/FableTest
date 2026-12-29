@@ -1,4 +1,4 @@
-; Glass Window — Inno Setup 6 script (milestone 5c, docs/stage-5-plan.md §6).
+﻿; Glass Window — Inno Setup 6 script (milestone 5c, docs/stage-5-plan.md §6).
 ; Targets Inno Setup 6.x (runner image carries 6.7.1).
 ;
 ; Build (CI, repo root, after `cargo build --release`):
@@ -21,7 +21,8 @@
 #define MyAppPublisher "Glass Window contributors"  ; PLACEHOLDER — TBD for owner
 #ifndef MyAppVersion
   #define MyAppVersion "0.1.0"         ; keep in sync with [workspace.package];
-#endif                                  ; CI may override: iscc /DMyAppVersion=...
+; CI may override the version: iscc /DMyAppVersion=...
+#endif
 
 ; %LOCALAPPDATA%\<MyDataDir> — the app's data dir (config.toml, gate.cred, taskbar.txt,
 ; gate.txt, crash.txt, notify.txt). The Glass Desktop -> Glass Window rename landed in
@@ -41,7 +42,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 LicenseFile=LICENSE.txt
-InfoBeforeFile=WARNING.txt        ; F12: one-line profile-mismatch warning on a wizard page
+; F12: one-line profile-mismatch warning on a wizard page.
+InfoBeforeFile=WARNING.txt
 OutputDir=.
 OutputBaseFilename=glass-setup
 UninstallDisplayName={#MyAppName}
@@ -61,7 +63,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 ; script, an argument, or a log.
 ; Description carries the F3 KB-grade warning (plaintext in the registry, remotely
 ; readable; Sysinternals Autologon as the safer alternative).
-Name: "autologon"; Check: AutoLogonTaskAllowed; Description: "Set up automatic sign-in at boot. Warning: Windows then stores your password in the registry in PLAIN TEXT (HKLM\...\Winlogon\DefaultPassword), readable remotely by the Authenticated Users group — you accepted this at stage 4. A safer alternative is the Sysinternals Autologon tool, which stores the password as an LSA secret instead; you can also skip this and run ""glass.exe --autologon set"" later."
+Name: "autologon"; Check: AutoLogonTaskAllowed; Flags: unchecked; Description: "Set up automatic sign-in at boot. Warning: Windows then stores your password in the registry in PLAIN TEXT (HKLM\...\Winlogon\DefaultPassword), readable remotely by the Authenticated Users group — you accepted this at stage 4. A safer alternative is the Sysinternals Autologon tool, which stores the password as an LSA secret instead; you can also skip this and run ""glass.exe --autologon set"" later."
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -72,12 +74,12 @@ Source: "LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; §5.1 / §6.2: start with Windows, on by default. HKCU, no elevation. Value name
 ; "GlassWindow" — the same value 5b's `--autostart on|off|status` manages.
 ; Inno removes the value again on uninstall.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppId}"; ValueData: "{app}\{#MyAppExeName}"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#MyAppId}"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue
 ; F11: marker recording that the owner chose auto sign-in at this install, so the
 ; [Code] post-install step can run it and capture the exit code ([Run] cannot).
 ; Written only when the task is selected; removed by the [Code] step right after use
 ; and by Inno's uninstall undo regardless.
-Root: HKCU; Subkey: "Software\{#MyAppId}"; ValueType: string; ValueName: "AutoLogonChosen"; ValueData: "1"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\{#MyAppId}"; ValueType: string; ValueName: "AutoLogonChosen"; ValueData: "1"; Flags: uninsdeletevalue; Tasks: autologon
 
 [Icons]
 ; §6.2: Start Menu folder + desktop shortcut, both named with the product name.
@@ -184,7 +186,7 @@ end;
   --autologon off -> keep-or-wipe settings. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Exe, DataDir: string;
+  Exe, DataDir, LeftOver: string;
   RC: Integer;
   RemoveEverything: Boolean;
 begin
@@ -223,6 +225,19 @@ begin
        there is nothing to clear in that case. }
   RC := 0;
   Exec(Exe, '--autologon off', '', SW_HIDE, ewWaitUntilTerminated, RC);
+
+  { F1: a non-elevated uninstall cannot clear HKLM, and the off branch then exits 0
+    having deleted nothing. The password value is readable without elevation, so
+    probe it here and warn loudly instead of letting a plaintext password walk away
+    with the uninstall. On the elevated path step 5 already cleared it, so the
+    probe stays silent and the uninstall proceeds uninterrupted. }
+  if RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon', 'DefaultPassword', LeftOver) then
+    MsgBox('Auto sign-in is STILL configured for this PC.' + #13#10 +
+      'The uninstaller ran without elevation, so it could not clear the Winlogon keys.' + #13#10 +
+      'To remove them: open a terminal as Administrator and run' + #13#10 +
+      'glass.exe --autologon off, or use the Sysinternals Autologon tool.' + #13#10 +
+      'Until then Windows will keep signing this user in automatically.',
+      mbError, MB_OK);
 
   { 6. §6.3 step 5: keep config.toml + gate.cred by default; "remove everything" on
        request. Interactive: yes/no question (Inno 6 cannot put a checkbox on its

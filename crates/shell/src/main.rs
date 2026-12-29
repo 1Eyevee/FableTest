@@ -34,6 +34,7 @@ const HELP: &str = "glass [option]
   --search    open the search field of the running copy
   --launcher  open the launcher of the running copy
   --controls  open the control panel of the running copy
+  --settings  open the settings window of the running copy
   --gate      raise the sign-in gate as its own window
   --lock      ask the running copy to show the sign-in gate
   --notify    post a notification banner (title body)
@@ -73,6 +74,9 @@ fn main() {
         }
         "--controls" => {
             win::ask_controls();
+        }
+        "--settings" => {
+            win::ask_settings();
         }
         "--gate" => gate(),
         "--lock" => {
