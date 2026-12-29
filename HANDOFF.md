@@ -241,6 +241,22 @@ The transient files (`taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`, plus 
 `config.toml.tmp` / `gate.cred.tmp` halves of the atomic writes, if a write died
 mid-way) are always removed.
 
+Two uninstaller gotchas were learned the hard way during the CI uninstall diagnosis, and
+both are now designed around:
+
+- **Reading `WizardSilent` inside the uninstaller's `[Code]` kills it.** The silent
+  uninstall exited 1 having deleted nothing; tracing pinned the death on that one read.
+  Step 7 now branches on the `GLASS_REMOVECONFIG` / `GLASS_UNATTENDED` environment
+  variables instead. The only `WizardSilent` read left is in the installer's
+  `CurStepChanged`, which the silent installs prove safe.
+- **Inno cannot delete its own running image.** `unins000.exe` kills itself at the very
+  end and retries the delete about 13 times over ~3 s (verified in the 6.7.1 source); on
+  a loaded CI runner an AV or instrumentation handle can outlive that window, so the
+  self-delete fails silently and leaves `unins000.exe` and the folder behind while
+  everything else is already gone. No Inno directive changes this. The smoke test now
+  verifies the app itself is gone, tolerates only that one residue, and force-cleans it
+  with a bounded retry; the owner's live test confirms the real-world self-delete.
+
 ## The Glass password (stage 4e hardening)
 
 Writes to `gate.cred` are atomic (temp file, then rename). A file that is there but could
