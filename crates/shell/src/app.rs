@@ -102,13 +102,19 @@ fn gate_due(marker: bool, alive: bool) -> bool {
     marker && !alive
 }
 
-/// Milliseconds since the Unix epoch, the clock the gate strikes keep — the
-/// same clock the gate's own host watch keeps.
+/// The baseline of the strike clock: one instant, taken the first time the
+/// clock is asked. The clock counts from here on, and never from the wall —
+/// a step of the system clock cannot move it.
+static STRIKE_BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Milliseconds since the strike clock's baseline — a monotonic clock, so a
+/// wall-clock step cannot misjudge the quick-death window. The gate's own
+/// host watch keeps its own wall clock.
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    STRIKE_BASE
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// A gate the desktop raised: when the raise happened, and since when the gate
@@ -119,12 +125,15 @@ struct Raised {
 }
 
 /// The desktop's strike counter for gates that die almost immediately, the
-/// mirror of the guard's counter for the desktop itself (`glass_core::guard`):
-/// a raise whose gate dies within `GATE_QUICK_MS` of the raise — or never lives
-/// to show itself — earns a strike, and `LIMIT` quick deaths in a row make the
-/// once-a-second watch stop raising gates on its own. A gate that lives past
-/// `HEALTHY` seconds, or that lifts cleanly — its marker gone with no gate
-/// alive — resets the count, and a give-up never outlives its own marker.
+/// same shape as the guard's counter for the desktop itself
+/// (`glass_core::guard`) — the same limits, the same give-up — though this
+/// count starts from zero after a healthy life, where the guard's starts from
+/// one: a raise whose gate dies within `GATE_QUICK_MS` of the raise — or never
+/// lives to show itself — earns a strike, and `LIMIT` quick deaths in a row
+/// make the once-a-second watch stop raising gates on its own. A gate that
+/// lives past `HEALTHY` seconds, or that lifts cleanly — its marker gone with
+/// no gate alive — resets the count, and a give-up never outlives its own
+/// marker.
 ///
 /// What the owner sees on a give-up: the marker the dead gate left standing is
 /// kept, so the state stays inspectable and a manual `glass --gate` still
@@ -132,8 +141,8 @@ struct Raised {
 /// it quietly stops, and so does the watch. A raise the owner asks for (the
 /// menu's Lock, `--lock`, Win+L) is never refused, and a healthy manual gate
 /// re-arms the watch. The count lives in the desktop's memory: a desktop the
-/// guard restarts starts the count fresh, as the guard's own counter does for
-/// a run that lived `HEALTHY` seconds.
+/// guard restarts starts the count fresh, while the guard's own counter, for
+/// its part, counts a run that lived `HEALTHY` seconds as one.
 #[derive(Default)]
 struct GateStrikes {
     /// Quick deaths in a row; `LIMIT` or more means the watch gives up.
@@ -2608,6 +2617,51 @@ mod tests {
         assert_eq!(g.strikes, 0, "a healthy manual gate re-arms the watch");
         // A marker that stands is raised by the watch again.
         assert!(g.step(true, false, t + 200_000));
+    }
+
+    #[test]
+    fn a_second_raise_note_leaves_the_watched_gate_unpushed() {
+        let mut g = GateStrikes::default();
+        let t = 1_000;
+        g.note_raise(t);
+        // A second raise is noted while the first is still being watched: the
+        // watch raises one gate at a time, so the note lands on the gate
+        // already watched and leaves its time standing.
+        g.note_raise(t + 2_000);
+        assert_eq!(
+            g.raised.as_ref().map(|r| r.at),
+            Some(t),
+            "the watched gate keeps its raise time"
+        );
+        // The verdict counts from the first raise: when the window runs out,
+        // the quick death earns its strike — it does not wait for the second
+        // note's time.
+        assert!(!g.step(true, false, t + GATE_QUICK_MS), "the verdict");
+        assert_eq!(g.strikes, 1);
+    }
+
+    #[test]
+    fn a_manual_gate_that_quick_dies_past_the_limit_and_the_watch_stays_silent() {
+        let mut g = GateStrikes::default();
+        // Three quick deaths: the watch gives up, and the marker stands.
+        for round in 0..3u64 {
+            let raised = round * 10_000;
+            assert!(g.step(true, false, raised), "the watch raises");
+            g.note_raise(raised);
+            assert!(!g.step(true, false, raised + 5_000));
+        }
+        assert_eq!(g.strikes, 3, "the watch gives up");
+        // The owner asks for a gate by hand — never refused — and it dies
+        // almost at once: the quick death is counted all the same, and the
+        // count passes the limit.
+        let t = 50_000;
+        g.note_raise(t);
+        assert!(!g.step(true, false, t + 5_000), "the verdict, not a raise");
+        assert_eq!(g.strikes, 4, "the count passes the limit");
+        // The watch stays silent: the marker stands, the gate is due by the
+        // old rule — and the limit is passed, now and later.
+        assert!(!g.step(true, false, t + 6_000));
+        assert!(!g.step(true, false, t + 200_000));
     }
 
     #[test]
