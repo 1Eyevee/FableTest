@@ -27,20 +27,12 @@ program themselves, when they choose to. Do not ask to connect to the PC.
 | Things that cannot be hidden | Accepted (see below). |
 | Design | Approved on 2026-12-28. |
 | Where the code lives | This repository. Work on branches, pull requests into `main`. |
+| Sign-in approach (2026-12-29) | Auto sign-in at boot plus a full-screen glass gate (option 1). The owner accepted: the password stored for auto sign-in (set by the owner at install, stage 5), the gate being a cover over an already-unlocked session, and Ctrl+Alt+Del / Ctrl+Alt+Shift+W staying able to expose the desktop. |
+| Account (2026-12-29) | Microsoft account. Its password cannot be checked by `LogonUserW`, so the gate checks a PIN or password the owner sets in Glass Desktop, stored as a salted hash in `%LOCALAPPDATA%\GlassDesktop\`. |
+| Lock (2026-12-29) | The menu's **Lock** shows the glass gate. A separate **Lock for real** item calls the Windows lock screen (`LockWorkStation`). |
 
-**Still open:** how the sign-in screen works. Three options were offered and none was chosen yet:
-
-1. *Recommended.* Windows signs in silently at start-up, then a full-screen glass screen asks for the Windows password
-   before showing the desktop. It looks like their own OS but is easier to get past than the real Windows sign-in.
-2. Keep the real Windows sign-in and only restyle it (wallpaper, colours). Fully secure, still recognisably Windows.
-3. Own welcome screen with no password.
-
-Ask again before building stage 4. Option 1 changes the PC's security, so it needs the owner's explicit choice.
-The full research and architecture plan for stage 4 are in `docs/stage-4-signin-plan.md` (written 2026-12-29): no program
-can draw over the real Windows sign-in screen, so option 1 (silent sign-in plus a glass gate) is the only route to the
-approved design; the password check uses `LogonUserW`, which works for local and domain accounts but not Microsoft
-accounts (those need a fallback secret set inside Glass Desktop).
-Also still open: the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
+The stage 4 plan is `docs/stage-4-signin-plan.md`.
+**Still open:** the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
 
 ## What no program can hide
 
@@ -85,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock (needs the open decision above) | Not started |
+| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. Milestones 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration). |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
@@ -212,7 +204,7 @@ cargo fmt --all --check
 2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
    Say so plainly when handing over; the owner will see it first when they run it themselves.
 3. Merge everything at the end, once it is built and working, as the owner asked: pull request 1, then 2, then 3.
-4. The sign-in question was put to the owner again on 2026-12-29; stage 4 waits for the answer. The plan is in
+4. Stage 4 is being built on branch `stage-4-signin`, in the milestones above. The plan is in
    `docs/stage-4-signin-plan.md`.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The guide (stage 6)
    should use screenshots from the CI run.
