@@ -154,6 +154,26 @@ begin
     end;
 end;
 
+{ Trace: append a fixed marker line to a temp file via one tiny cmd, so a CI run
+  can say exactly how far the uninstaller got before it stopped. Bounded by
+  construction - each call is a single echo. Markers are single letters. }
+procedure Trace(const Msg: string);
+var
+  RC: Integer;
+begin
+  RC := 0;
+  Exec(ExpandConstant('{cmd}'),
+    '/c echo ' + Msg + '>> "%TEMP%\glass-uninstall-trace.txt"', '', SW_HIDE, ewWaitUntilTerminated, RC);
+end;
+
+{ Fires at the very start of the uninstall, before any step event - the earliest
+  point this script can observe. If the trace file is missing entirely, the
+  uninstaller stopped before this code ever ran. }
+procedure InitializeUninstall;
+begin
+  Trace('I');
+end;
+
 { F11: run the auto sign-in wizard in a REAL console and capture glass's exit code.
   Plain `cmd /c glass.exe` is broken here: glass.exe is windows-subsystem in release
   (main.rs:2), and cmd /c does not wait for GUI-subsystem children — the console
@@ -195,6 +215,7 @@ var
   RC: Integer;
   RemoveEverything: Boolean;
 begin
+  Trace('A');
   if CurUninstallStep <> usUninstall then
     Exit;
   Exe := ExpandConstant('{app}\{#MyAppExeName}');
@@ -203,6 +224,7 @@ begin
        below is what makes the step bounded in truth, not the post itself. }
   RC := 0;
   Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, RC);
+  Trace('B');
 
   { 2. wait for the process to actually exit. }
   if not WaitForGlassExit(QuitProbes) then
@@ -218,11 +240,13 @@ begin
         'uninstaller again.',
         mbError, MB_OK);
   end;
+  Trace('C');
 
   { 4. taskbar restored with the taskbar note removed — and nothing left running
        that could re-hide it (keep_hidden lives in the now-dead processes). }
   RC := 0;
   Exec(Exe, '--restore', '', SW_HIDE, ewWaitUntilTerminated, RC);
+  Trace('D');
 
   { 5. clear auto sign-in (5b: deletes the four Winlogon values if present; needs
        admin — the uninstall is elevated when the install was). A non-zero exit
@@ -230,6 +254,7 @@ begin
        the loud probe below is what catches a password that survived. }
   RC := 0;
   Exec(Exe, '--autologon off', '', SW_HIDE, ewWaitUntilTerminated, RC);
+  Trace('E');
 
   { F1: a non-elevated uninstall cannot clear HKLM, and the off branch then exits 0
     having deleted nothing. The password value is readable without elevation, so
@@ -243,6 +268,7 @@ begin
       'glass.exe --autologon off, or use the Sysinternals Autologon tool.' + #13#10 +
       'Until then Windows will keep signing this user in automatically.',
       mbError, MB_OK);
+  Trace('F');
 
   { 6. §6.3 step 5: keep config.toml + gate.cred by default; "remove everything" on
        request. Interactive: yes/no question (Inno 6 cannot put a checkbox on its
@@ -267,6 +293,7 @@ begin
     { The data directory itself is left behind (now empty) — simplest and harmless;
       a reinstall rewrites defaults. }
   end;
+  Trace('G');
 end;
 
 { F11: after the wizard finishes, run the auto sign-in console if the owner opted in. }

@@ -268,6 +268,10 @@ $cred = Join-Path $home_ 'gate.cred'
 'ci' | Set-Content $note
 
 $uninsExe = $uninstall.Trim('"').Trim()
+# The uninstaller drops marker letters here as it works (installer/glass.iss);
+# clearing any stale file first keeps the dump honest.
+$trace = Join-Path $env:TEMP 'glass-uninstall-trace.txt'
+Remove-Item $trace -ErrorAction SilentlyContinue
 $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
 $code = Wait-Exit $p 180000 'the silent uninstall'
 # A non-zero exit is not thrown at once: when the uninstall must run elevated it
@@ -290,7 +294,8 @@ if ($code -ne 0) {
         $still = (Get-Process glass -ErrorAction SilentlyContinue | Measure-Object).Count
         $left = @(Get-ChildItem $appDir -ErrorAction SilentlyContinue)
         $runv = [bool](Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow
-        throw "the silent uninstall exited with $code; folder still there ($($left.Count) file(s): $(($left | Select-Object -First 6 -ExpandProperty Name) -join ', ')), $still glass process(es), Run value kept: $runv; entries: $keys"
+        $traceText = if (Test-Path $trace) { ((Get-Content -Raw $trace) -replace '\s+', ' ').Trim() } else { 'none' }
+        throw "the silent uninstall exited with $code; folder still there ($($left.Count) file(s): $(($left | Select-Object -First 6 -ExpandProperty Name) -join ', ')), $still glass process(es), Run value kept: $runv, trace: $traceText; entries: $keys"
     }
     Write-Host "the uninstaller exited with $code, but the uninstall completed anyway (the folder is gone)"
 }
