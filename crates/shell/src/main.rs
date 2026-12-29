@@ -15,7 +15,7 @@ use glass_core::guard;
 use std::os::windows::process::CommandExt;
 use std::time::Instant;
 use windows::core::w;
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Console::{
     AttachConsole, GetConsoleMode, GetStdHandle, SetConsoleMode, ATTACH_PARENT_PROCESS,
     CONSOLE_MODE, ENABLE_ECHO_INPUT, STD_INPUT_HANDLE,
@@ -164,14 +164,48 @@ fn secret() -> Option<String> {
     Some(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
-fn run(trial: bool, strikes: u32) {
-    unsafe {
-        // Only one copy at a time.
-        let _lock = CreateMutexW(None, true, w!("GlassWindowSingle"));
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            return;
+/// How many times a copy asks for the single-instance mutex before it gives
+/// up, and how long it waits between asks. A copy the guard starts again
+/// after a crash can reach the mutex before the dying copy has let go of it,
+/// and a silent exit there would spend the guard's restart for nothing; the
+/// waits cover that release, which takes a moment at most. A live copy keeps
+/// the mutex for good, so after the last ask this copy leaves as it always
+/// has, and the count of quick crashes stays honest: a race is not a crash.
+const SINGLE_INSTANCE_TRIES: u32 = 20;
+const SINGLE_INSTANCE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How long to wait before the ask that follows the failed ask numbered `n`,
+/// counting from the first, which is asked at once. None after the last ask.
+fn single_instance_wait(n: u32) -> Option<std::time::Duration> {
+    (n + 1 < SINGLE_INSTANCE_TRIES).then_some(SINGLE_INSTANCE_WAIT)
+}
+
+/// The single-instance mutex, or None when another copy holds it and the
+/// short wait has passed. The handle is kept for as long as this copy runs;
+/// that is what holds the mutex.
+fn single_instance() -> Option<HANDLE> {
+    for n in 0..SINGLE_INSTANCE_TRIES {
+        unsafe {
+            if let Ok(h) = CreateMutexW(None, true, w!("GlassWindowSingle")) {
+                if GetLastError() != ERROR_ALREADY_EXISTS {
+                    return Some(h);
+                }
+            }
+        }
+        if let Some(w) = single_instance_wait(n) {
+            std::thread::sleep(w);
         }
     }
+    None
+}
+
+fn run(trial: bool, strikes: u32) {
+    // Only one copy at a time. When the mutex is still held the copy waits a
+    // short while and asks again, so that a copy the guard starts after a
+    // crash does not leave silently on the dying copy's mutex.
+    let Some(_lock) = single_instance() else {
+        return;
+    };
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::restore(&app::note());
@@ -219,5 +253,33 @@ fn watch(pid: u32, strikes: u32) {
     let strikes = guard::strikes(strikes, since.elapsed().as_secs());
     if guard::restart(code, strikes) {
         spawn(&["--strikes".into(), strikes.to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_asks_are_spaced_and_end() {
+        // The first ask is at once; each failed ask is followed by a short
+        // wait, and the last ask is followed by none, so the asks end.
+        for n in 0..SINGLE_INSTANCE_TRIES - 1 {
+            assert_eq!(single_instance_wait(n), Some(SINGLE_INSTANCE_WAIT));
+        }
+        assert_eq!(single_instance_wait(SINGLE_INSTANCE_TRIES - 1), None);
+        assert_eq!(single_instance_wait(SINGLE_INSTANCE_TRIES), None);
+    }
+
+    #[test]
+    fn the_wait_covers_the_release_without_dragging_on() {
+        // The whole wait stays between one and two seconds: long enough for
+        // a dying copy to let go of the mutex, short enough that a live copy
+        // is not kept waiting long before this one leaves.
+        let total: std::time::Duration = (0..SINGLE_INSTANCE_TRIES)
+            .filter_map(single_instance_wait)
+            .sum();
+        assert!(total >= std::time::Duration::from_secs(1));
+        assert!(total <= std::time::Duration::from_secs(2));
     }
 }
