@@ -76,6 +76,37 @@ Start-Process $exe '--quit' -Wait
 Start-Sleep 4
 if (Test-Path $note) { throw 'The taskbar was not given back after a crash' }
 
+# The settings window, opened by its own option: `--settings` tells the running copy
+# to raise it. The sequence starts the desktop, asks for the window, photographs it,
+# and asks the copy to leave again. Opening the window must write nothing: saving
+# belongs to the Apply row alone. So config.toml is hashed before the sequence and
+# hashed again after, and the hash must not move. Every wait is bounded (§8.1): a
+# hung process fails the run, never hangs it.
+# The Apply-and-restart path stays a manual check: the click's coordinates depend on the runner's resolution.
+$cfgHash = (Get-FileHash "$home_/config.toml").Hash
+# The desktop first: the ask has a copy to reach, and the checks below need one up.
+Start-Process $exe
+Start-Sleep 8
+if (Test-Path $crash) { throw (Get-Content -Raw $crash) }
+if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'Glass Window is not running for the settings check' }
+# The ask must end, and end clean; the window it raises is checked by the picture.
+$settings = Start-Process $exe '--settings' -PassThru
+if (-not $settings.WaitForExit(10000)) { try { $settings.Kill() } catch { }; throw 'The settings ask hung' }
+$settings.WaitForExit()
+if ($settings.ExitCode -ne 0) { throw "The settings ask did not end cleanly (exit $($settings.ExitCode))" }
+# A moment for the window to paint before the picture is taken.
+Start-Sleep 3
+Photo 'settings'
+# The picture is for the eye; the hash is for the rule: opening saves nothing.
+if ((Get-FileHash "$home_/config.toml").Hash -ne $cfgHash) { throw 'Opening the settings window saved config.toml' }
+# The quit ask closes the window with the rest of the copy and gives the taskbar back.
+$quit = Start-Process $exe '--quit' -PassThru
+if (-not $quit.WaitForExit(10000)) { try { $quit.Kill() } catch { }; throw 'The quit ask hung' }
+$quit.WaitForExit()
+Start-Sleep 4
+if (Get-Process glass -ErrorAction SilentlyContinue) { throw 'Glass Window is still running after the settings check' }
+if (Test-Path $note) { throw 'The taskbar was not given back after the settings check' }
+
 # The gate stands only when sign-in is on: with it off, `--gate` paints nothing and
 # ends at once. That is the part that can be checked without a keyboard; the gate
 # itself needs someone to type into it, so it is not raised here.
