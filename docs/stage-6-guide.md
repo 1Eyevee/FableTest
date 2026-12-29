@@ -708,7 +708,8 @@ again next month, and your settings and your password are exactly where you left
 - the four auto sign-in values — **on an elevated uninstall**, which alone can
   reach the machine-wide keys; a non-elevated uninstall leaves them standing and
   warns loudly instead (step 6);
-- the transient runtime files — `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt` —
+- the transient runtime files — `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`, and
+  the `config.toml.tmp` / `gate.cred.tmp` halves of the atomic writes —
   because they are runtime state, not settings, and a stale `gate.txt` would make a
   reinstall raise the gate forever.
 

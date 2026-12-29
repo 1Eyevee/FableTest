@@ -161,7 +161,7 @@ How it works, in short:
 - The taskbar is hidden by setting it to auto-hide and hiding its windows. `%LOCALAPPDATA%\GlassWindow\taskbar.txt`
   exists exactly while it is hidden. The bar and the dock reserve their strips as ordinary app bars.
 - Files: `%LOCALAPPDATA%\GlassWindow\config.toml` (settings, saved atomically: written to
-  `config.toml.tmp`, then renamed over the real one), `gate.cred` (the Glass password hash),
+  `config.toml.tmp`, then renamed over the real one), `gate.cred` (the Glass password hash, written the same atomic way),
   and the transient files `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`.
 
 ## The settings window (stage 5a)
@@ -235,8 +235,9 @@ Uninstall runs in one fixed order, before any file is deleted:
 7. keep-or-wipe `config.toml` and `gate.cred`: a yes/no dialog when interactive, wiped only
    with `/REMOVECONFIG` when silent. Both files are **kept by default** — the owner's decision.
 
-The transient files (`taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`) are always
-removed.
+The transient files (`taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt`, plus the
+`config.toml.tmp` / `gate.cred.tmp` halves of the atomic writes, if a write died
+mid-way) are always removed.
 
 ## The Glass password (stage 4e hardening)
 

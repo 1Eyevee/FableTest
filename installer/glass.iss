@@ -95,6 +95,9 @@ Type: files; Name: "{localappdata}\{#MyDataDir}\taskbar.txt"
 Type: files; Name: "{localappdata}\{#MyDataDir}\gate.txt"
 Type: files; Name: "{localappdata}\{#MyDataDir}\crash.txt"
 Type: files; Name: "{localappdata}\{#MyDataDir}\notify.txt"
+; the .tmp halves of the atomic config and credential writes, if a write died mid-way
+Type: files; Name: "{localappdata}\{#MyDataDir}\config.toml.tmp"
+Type: files; Name: "{localappdata}\{#MyDataDir}\gate.cred.tmp"
 
 [Code]
 { Minimal Pascal — no wizard pages. Every construct below is standard Inno 6.x but
