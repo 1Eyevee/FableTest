@@ -31,7 +31,10 @@ pub fn submit(state: &GateState, now_ms: u64, ok: bool) -> GateState {
         GateState::Setup => GateState::Setup,
         // The gate is down; a submission is not expected and changes nothing.
         GateState::Open => GateState::Open,
-        GateState::Locked { attempts, cool_until_ms } => {
+        GateState::Locked {
+            attempts,
+            cool_until_ms,
+        } => {
             if ok {
                 return GateState::Open;
             }
@@ -45,7 +48,10 @@ pub fn submit(state: &GateState, now_ms: u64, ok: bool) -> GateState {
             } else {
                 cool_until_ms
             };
-            GateState::Locked { attempts, cool_until_ms }
+            GateState::Locked {
+                attempts,
+                cool_until_ms,
+            }
         }
     }
 }
@@ -134,11 +140,7 @@ pub fn layout(w: f64, h: f64) -> GateLayout {
         h: btn_h,
     };
     GateLayout {
-        picture: Circle {
-            cx,
-            cy: top + r,
-            r,
-        },
+        picture: Circle { cx, cy: top + r, r },
         name: Rect {
             x: col_x,
             y: top + 2.0 * r + gap,
@@ -184,23 +186,47 @@ mod tests {
     ];
     #[test]
     fn a_right_answer_opens_the_gate_and_a_wrong_one_counts() {
-        let locked = GateState::Locked { attempts: 0, cool_until_ms: 0 };
+        let locked = GateState::Locked {
+            attempts: 0,
+            cool_until_ms: 0,
+        };
         assert_eq!(submit(&locked, 100, true), GateState::Open);
         let one = submit(&locked, 100, false);
-        assert_eq!(one, GateState::Locked { attempts: 1, cool_until_ms: 0 });
+        assert_eq!(
+            one,
+            GateState::Locked {
+                attempts: 1,
+                cool_until_ms: 0
+            }
+        );
         // The count carries: four wrong tries leave the gate open to typing.
         let mut s = locked;
         for _ in 0..4 {
             s = submit(&s, 100, false);
         }
-        assert_eq!(s, GateState::Locked { attempts: 4, cool_until_ms: 0 });
+        assert_eq!(
+            s,
+            GateState::Locked {
+                attempts: 4,
+                cool_until_ms: 0
+            }
+        );
         assert!(accepts_input(&s, 100));
     }
     #[test]
     fn the_fifth_wrong_try_starts_a_thirty_second_cooldown() {
-        let s = GateState::Locked { attempts: 4, cool_until_ms: 0 };
+        let s = GateState::Locked {
+            attempts: 4,
+            cool_until_ms: 0,
+        };
         let s = submit(&s, 1000, false);
-        assert_eq!(s, GateState::Locked { attempts: 5, cool_until_ms: 31_000 });
+        assert_eq!(
+            s,
+            GateState::Locked {
+                attempts: 5,
+                cool_until_ms: 31_000
+            }
+        );
         assert_eq!(wait_ms(&s, 1000), 30_000);
         assert_eq!(wait_ms(&s, 30_999), 1);
         assert_eq!(wait_ms(&s, 31_000), 0);
@@ -214,7 +240,10 @@ mod tests {
     }
     #[test]
     fn each_further_wrong_try_doubles_the_cooldown_up_to_fifteen_minutes() {
-        let mut s = GateState::Locked { attempts: 0, cool_until_ms: 0 };
+        let mut s = GateState::Locked {
+            attempts: 0,
+            cool_until_ms: 0,
+        };
         let mut now = 0;
         let mut cool = COOL;
         for i in 0..11 {
@@ -231,18 +260,36 @@ mod tests {
     }
     #[test]
     fn a_wrong_try_during_a_cooldown_counts_but_does_not_extend_it() {
-        let s = GateState::Locked { attempts: 5, cool_until_ms: 31_000 };
+        let s = GateState::Locked {
+            attempts: 5,
+            cool_until_ms: 31_000,
+        };
         let s = submit(&s, 20_000, false);
-        assert_eq!(s, GateState::Locked { attempts: 6, cool_until_ms: 31_000 });
+        assert_eq!(
+            s,
+            GateState::Locked {
+                attempts: 6,
+                cool_until_ms: 31_000
+            }
+        );
         assert_eq!(wait_ms(&s, 20_000), 11_000);
         // The try inside the cooldown counted, so this one cools down for the time of
         // the seventh wrong try, a hundred and twenty seconds.
         let s = submit(&s, 31_000, false);
-        assert_eq!(s, GateState::Locked { attempts: 7, cool_until_ms: 151_000 });
+        assert_eq!(
+            s,
+            GateState::Locked {
+                attempts: 7,
+                cool_until_ms: 151_000
+            }
+        );
     }
     #[test]
     fn a_long_run_of_wrong_tries_never_loses_the_cooldown() {
-        let mut s = GateState::Locked { attempts: 0, cool_until_ms: 0 };
+        let mut s = GateState::Locked {
+            attempts: 0,
+            cool_until_ms: 0,
+        };
         let mut now = 0;
         for _ in 0..80 {
             s = submit(&s, now, false);
@@ -252,7 +299,10 @@ mod tests {
             GateState::Locked { attempts, .. } => attempts,
             _ => 0,
         };
-        assert!(attempts > 60, "the run really did pass the saturating shift");
+        assert!(
+            attempts > 60,
+            "the run really did pass the saturating shift"
+        );
         assert_eq!(wait_ms(&s, now), CAP);
     }
     #[test]
