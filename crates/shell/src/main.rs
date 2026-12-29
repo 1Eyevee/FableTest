@@ -42,7 +42,8 @@ const HELP: &str = "glass [option]
   --credential-status  say whether a Glass password is set (0 = set, 1 = not)
   --auth-check  check a typed password against the stored one (0 = matches)
   --autostart on|off|status  start glass with Windows (status: 0 = on)
-  --autologon status|off|set  auto sign-in; off and set need elevation;
+  --autologon status|off|set  auto sign-in; set needs elevation; off clears
+                              when elevated, warns otherwise;
                               Microsoft account: the email is the name
   --version
 
@@ -187,7 +188,7 @@ fn autostart_write(enable: bool) {
 
 /// `--autologon status|off|set`: the Winlogon keys, the machine-wide auto
 /// sign-in. `status` prints the state and exits 0 when set, 1 when not.
-/// `off` and `set` need elevation.
+/// `set` needs elevation; `off` clears when elevated and warns otherwise.
 fn autologon_cli(action: &str) {
     match autostart::parse_action(action) {
         Some(autostart::Action::Status) => {
