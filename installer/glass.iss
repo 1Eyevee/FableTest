@@ -12,7 +12,7 @@
 ; {localappdata}\Programs\GlassWindow, Run value "GlassWindow", MIT licence.
 ; All name-related values hang off the #defines — a rename is a one-line change.
 ;
-; NOT compiled locally (iscc forbidden here); first CI run proves syntax.
+; Not compiled locally (iscc forbidden here); the CI iscc step is the proof, and it is green.
 ; installer\README-installer.md lists every construct at risk and its fallback.
 
 #define MyAppName "Glass Window"
@@ -101,7 +101,7 @@ Type: files; Name: "{localappdata}\{#MyDataDir}\gate.cred.tmp"
 
 [Code]
 { Minimal Pascal — no wizard pages. Every construct below is standard Inno 6.x but
-  none was compiled; README-installer.md lists the fallbacks. }
+  CI compiles the script green; README-installer.md lists the fallbacks. }
 
 const
   { Bounded waits as probe counts, not milliseconds: Pascal Script has no clock
@@ -151,21 +151,8 @@ begin
     end;
 end;
 
-{ Trace: append a fixed marker line to a temp file via one tiny cmd, so a CI run
-  can say exactly how far the uninstaller got before it stopped. Bounded by
-  construction - each call is a single echo. Markers are single letters. }
-procedure Trace(const Msg: string);
-var
-  RC: Integer;
-begin
-  RC := 0;
-  Exec(ExpandConstant('{cmd}'),
-    '/c echo ' + Msg + '>> "%TEMP%\glass-uninstall-trace.txt"', '', SW_HIDE, ewWaitUntilTerminated, RC);
-end;
-
 { The earliest point this script can observe is the step event itself - Inno 6
-  has no separate uninstall-initialize event to hook. If the trace file is
-  missing entirely, the uninstaller stopped before this code ever ran. }
+  has no separate uninstall-initialize event to hook. }
 
 { F11: run the auto sign-in wizard in a REAL console and capture glass's exit code.
   Plain `cmd /c glass.exe` is broken here: glass.exe is windows-subsystem in release
@@ -208,7 +195,6 @@ var
   RC: Integer;
   RemoveEverything: Boolean;
 begin
-  Trace('A');
   if CurUninstallStep <> usUninstall then
     Exit;
   Exe := ExpandConstant('{app}\{#MyAppExeName}');
@@ -217,7 +203,6 @@ begin
        below is what makes the step bounded in truth, not the post itself. }
   RC := 0;
   Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, RC);
-  Trace('B');
 
   { 2. wait for the process to actually exit. }
   if not WaitForGlassExit(QuitProbes) then
@@ -233,13 +218,11 @@ begin
         'uninstaller again.',
         mbError, MB_OK);
   end;
-  Trace('C');
 
   { 4. taskbar restored with the taskbar note removed — and nothing left running
        that could re-hide it (keep_hidden lives in the now-dead processes). }
   RC := 0;
   Exec(Exe, '--restore', '', SW_HIDE, ewWaitUntilTerminated, RC);
-  Trace('D');
 
   { 5. clear auto sign-in (5b: deletes the four Winlogon values if present; needs
        admin — the uninstall is elevated when the install was). A non-zero exit
@@ -247,7 +230,6 @@ begin
        the loud probe below is what catches a password that survived. }
   RC := 0;
   Exec(Exe, '--autologon off', '', SW_HIDE, ewWaitUntilTerminated, RC);
-  Trace('E');
 
   { F1: a non-elevated uninstall cannot clear HKLM, and the off branch then exits 0
     having deleted nothing. The password value is readable without elevation, so
@@ -261,7 +243,6 @@ begin
       'glass.exe --autologon off, or use the Sysinternals Autologon tool.' + #13#10 +
       'Until then Windows will keep signing this user in automatically.',
       mbError, MB_OK);
-  Trace('F');
 
   { 6. §6.3 step 5: keep config.toml + gate.cred by default; "remove everything" on
        request. The old design branched on WizardSilent here - run 57's trace
@@ -274,29 +255,23 @@ begin
        cannot put a checkbox on its standard uninstall confirmation; the dialog
        is the v1 substitute). }
   DataDir := ExpandConstant('{localappdata}\{#MyDataDir}');
-  Trace('H');
   RemoveEverything := False;
-  Trace('S');
   if GetEnv('GLASS_REMOVECONFIG') = '1' then
   begin
-    Trace('W');
     RemoveEverything := True;
   end
   else if GetEnv('GLASS_UNATTENDED') = '1' then
   begin
-    Trace('U');
+    { Keep by default; the unattended caller asked for no questions. }
   end
   else
   begin
-    Trace('N');
     RemoveEverything :=
       (FileExists(DataDir + '\config.toml') or FileExists(DataDir + '\gate.cred')) and
       (MsgBox('Also remove your Glass Window settings and Glass password?' + #13#10 +
         'config.toml and gate.cred are kept by default, so a reinstall finds everything ' +
         'as you left it.', mbConfirmation, MB_YESNO) = IDYES);
-    Trace('M');
   end;
-  Trace('P');
   if RemoveEverything then
   begin
     if FileExists(DataDir + '\config.toml') then
@@ -306,7 +281,6 @@ begin
     { The data directory itself is left behind (now empty) — simplest and harmless;
       a reinstall rewrites defaults. }
   end;
-  Trace('G');
 end;
 
 { F11: after the wizard finishes, run the auto sign-in console if the owner opted in. }

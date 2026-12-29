@@ -45,11 +45,15 @@ function Wait-Quit([string]$exe, [int]$ms, [string]$what) {
 # The four auto sign-in values as "name=value" lines, in a fixed order, or
 # "name=absent" — the runner's own Winlogon state before and after the install,
 # so the install's effect is what gets judged, not the image's quirks.
+# DefaultPassword never prints its value: presence only, as a redacted marker,
+# because a secret must not reach the CI log even by accident.
 function WinlogonState {
     $w = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue
     @('AutoAdminLogon', 'DefaultUserName', 'DefaultPassword', 'DefaultDomainName') | ForEach-Object {
         $p = $w.PSObject.Properties[$_]
-        if ($p) { "$_=$($p.Value)" } else { "$_=absent" }
+        if (-not $p) { "$_=absent" }
+        elseif ($_ -eq 'DefaultPassword') { "$_=<present, redacted>" }
+        else { "$_=$($p.Value)" }
     }
 }
 
@@ -268,10 +272,6 @@ $cred = Join-Path $home_ 'gate.cred'
 'ci' | Set-Content $note
 
 $uninsExe = $uninstall.Trim('"').Trim()
-# The uninstaller drops marker letters here as it works (installer/glass.iss);
-# clearing any stale file first keeps the dump honest.
-$trace = Join-Path $env:TEMP 'glass-uninstall-trace.txt'
-Remove-Item $trace -ErrorAction SilentlyContinue
 # The uninstall is unattended: the iss keeps config by default and skips its
 # settings question only when this variable is in the environment.
 $env:GLASS_UNATTENDED = '1'
@@ -297,8 +297,7 @@ if ($code -ne 0) {
         $still = (Get-Process glass -ErrorAction SilentlyContinue | Measure-Object).Count
         $left = @(Get-ChildItem $appDir -ErrorAction SilentlyContinue)
         $runv = [bool](Get-ItemProperty $runKey -ErrorAction SilentlyContinue).GlassWindow
-        $traceText = if (Test-Path $trace) { ((Get-Content -Raw $trace) -replace '\s+', ' ').Trim() } else { 'none' }
-        throw "the silent uninstall exited with $code; folder still there ($($left.Count) file(s): $(($left | Select-Object -First 6 -ExpandProperty Name) -join ', ')), $still glass process(es), Run value kept: $runv, trace: $traceText; entries: $keys"
+        throw "the silent uninstall exited with $code; folder still there ($($left.Count) file(s): $(($left | Select-Object -First 6 -ExpandProperty Name) -join ', ')), $still glass process(es), Run value kept: $runv; entries: $keys"
     }
     Write-Host "the uninstaller exited with $code, but the uninstall completed anyway (the folder is gone)"
 }

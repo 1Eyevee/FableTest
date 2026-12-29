@@ -3,8 +3,8 @@
 Companion to `installer/glass.iss` (Inno Setup 6, runner image carries 6.7.1). Drafted
 2026-12-28 in worktree `wt-5c-installer`; updated same day for the de0cf7e rename
 (Glass Desktop → Glass Window) and the security-audit findings F10/F11/F12/F3.
-**Nothing here was compiled or run** — iscc is not installed on the authoring machine
-and installing it is forbidden; the first CI run proves the syntax.
+**Nothing here was compiled or run locally** — iscc is not installed on the authoring machine
+and installing it is forbidden; CI's iscc step is the proof, and it has been green on this branch.
 
 ## Files
 
@@ -14,7 +14,7 @@ and installing it is forbidden; the first CI run proves the syntax.
 | `installer/LICENSE.txt` | MIT text the installer shows (wizard page) and copies to `{app}`. Copyright line: **PLACEHOLDER, TBD for owner** ("Glass Window contributors"). |
 | `installer/WARNING.txt` | Shown via `InfoBeforeFile` — the F12 one-line profile-mismatch warning. |
 
-No existing repo file was modified. Build (CI, repo root, after release build):
+The installer milestone itself modified no existing repo file. Build (CI, repo root, after release build):
 `iscc installer\glass.iss` → `installer\glass-setup.exe`.
 
 ## How each §6 requirement is covered
@@ -30,7 +30,7 @@ No existing repo file was modified. Build (CI, repo root, after release build):
 | Uninstall order (§6.3) + F10 robustness | `[Code] CurUninstallStepChanged(usUninstall)` — see F10 below; Run value + shortcuts by Inno's undo | All glass.exe steps run before any file deletion, in one place, so the order is exactly as audited. |
 | Keep `config.toml` + `gate.cred` by default; "remove everything" option | Same `[Code]` step: interactive yes/no dialog; silent wipes only with the `GLASS_REMOVECONFIG=1` environment variable | **Deviation, flagged:** Inno 6 cannot add a checkbox to its standard uninstall confirmation without custom-page `[Code]`; the dialog is the v1 substitute. |
 | Always remove transient files | `[UninstallDelete]` `Type: files`: `taskbar.txt`, `gate.txt`, `crash.txt`, `notify.txt` under `{localappdata}\GlassWindow` | Unconditional; missing files skipped. |
-| Licence: MIT, shown/copied | `LicenseFile=LICENSE.txt` + `[Files]` copy to `{app}` | Repo root has no LICENSE file; this is a new file under `installer/`. Parent may prefer it at the repo root at merge — then `LicenseFile=..\LICENSE.txt`. |
+| Licence: MIT, shown/copied | `LicenseFile=LICENSE.txt` + `[Files]` copy to `{app}` | The MIT text now also lives at the repo root (`LICENSE.txt`); the installer keeps its own copy under `installer/` and `glass.iss` points `LicenseFile` at that copy. |
 
 Data dir: `{#MyDataDir}` = `"GlassWindow"`, verified against `app::dir()`
 (`crates/shell/src/app.rs:59-60` at de0cf7e). The rename is done; if the data dir ever
@@ -56,9 +56,13 @@ any file deletion, so `{app}\glass.exe` still exists):
    processes and run the uninstaller again") — the uninstall proceeds only with an
    explicit warning, never silently; Inno's own file-in-use handling catches the rest.
 5. `--restore` — now nothing survives to re-hide the taskbar.
-6. `--autologon off` — non-zero exit deliberately ignored (nothing to clear when auto
-   sign-in was never set; see open question 5 about making 5b idempotent).
-7. Keep-or-wipe settings, then `[UninstallDelete]` transient files (unchanged).
+6. `--autologon off` — now idempotent: nothing configured exits 0; configured-but-not-
+   elevated warns on stderr and exits 0 (open question 5, resolved). The installer
+   ignores the exit code regardless; a failing elevated delete is the only non-zero
+   path.
+7. Probe HKLM Winlogon for a leftover `DefaultPassword`, with a loud warning if auto
+   sign-in survived a non-elevated uninstall.
+8. Keep-or-wipe settings, then `[UninstallDelete]` transient files (unchanged).
 
 ### F11 (MAJOR — wizard console): verified and fixed
 The old `cmd /c ""{app}\glass.exe" --autologon set"` was broken twice over: `cmd /c`
@@ -95,9 +99,9 @@ The `[Tasks]` description now carries the full warning: plaintext `DefaultPasswo
 under `HKLM\...\Winlogon`, remotely readable by the Authenticated Users group, and the
 Sysinternals Autologon tool (LSA secret) as the safer alternative.
 
-## Risky syntax (cannot verify locally) — first-CI-run list and fallbacks
+## Risky syntax (cannot verify locally) — list and fallbacks
 
-Standard Inno 6.x constructs, but none compiled. If `iscc` fails on the first CI run:
+Standard Inno 6.x constructs. CI compiles the script green. If a future `iscc` run fails:
 
 1. `IsAdminInstallMode` (task `Check:`) — if absent: drop the `Check:`; 5b's
    `--autologon set` refuses cleanly without admin anyway.
@@ -211,13 +215,12 @@ MsgBox are owner-checked only.
 4. **"Remove everything" as yes/no dialog instead of §6.3's checkbox** — accepted for
    v1 (Inno 6 limitation)? Silent wipe path is the `GLASS_REMOVECONFIG=1` environment variable (5d step 6);
    the CI smoke exercises the keep path (`GLASS_UNATTENDED=1`) only.
-5. **5b suggestion:** make `--autologon off` exit 0 when nothing is set even without
-   admin (idempotent undo). The installer already ignores its exit code (F10 step 6),
-   so this is polish, not a blocker.
+5. ~~**5b suggestion:** `--autologon off` idempotent undo~~ — **RESOLVED**: implemented
+   in `crates/shell/src/main.rs`; nothing configured exits 0, configured-but-not-
+   elevated warns on stderr and exits 0.
 6. **Publisher string** — placeholder "Glass Window contributors", **TBD for owner**.
-7. Repo-root `LICENSE` — move `installer/LICENSE.txt` there at merge (single source of
-   truth, `LicenseFile=..\LICENSE.txt`)? Drafted self-contained under `installer/`
-   because no root LICENSE exists and existing files must not be touched.
+7. ~~Repo-root `LICENSE` — move at merge~~ **RESOLVED**: the root `LICENSE.txt`
+   landed; `glass.iss` still uses the installer-local copy via `LicenseFile=LICENSE.txt`.
 8. **F10 residual:** if `taskkill /F` cannot kill (integrity mismatch — elevated glass,
    non-elevated uninstaller), the uninstall warns loudly and proceeds; Inno's
    file-in-use retry then handles the locked exe. Acceptable for v1?

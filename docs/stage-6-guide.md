@@ -716,8 +716,9 @@ again next month, and your settings and your password are exactly where you left
 
 ### The "remove everything" option
 
-When the uninstaller reaches step 7 it asks: **Also remove your Glass Window settings and
-Glass password?** Answer *No* to keep (the default behaviour — `config.toml` and `gate.cred`
+When the uninstaller reaches step 7 it asks - but only when `config.toml` or `gate.cred`
+is actually there, so a fresh uninstall shows no question: **Also remove your Glass
+Window settings and Glass password?** Answer *No* to keep (the default behaviour — `config.toml` and `gate.cred`
 stay, so a reinstall finds everything as you left it); *Yes* to wipe `config.toml` and
 `gate.cred` as well. (In version 1 this is a yes/no question at uninstall time rather
 than a checkbox in the wizard — Inno Setup cannot add a checkbox to its standard
@@ -909,7 +910,7 @@ reinstall afterwards if you want the machine left with Glass Window in place.
 | S33 | 5 | Gate | Raised by the session watch after Lock for real → real unlock | The instant the cover returns | Full |
 | S34 | 6 | Desktop | The hatch moment: Windows taskbar back, Glass gone | Immediately after Ctrl+Alt+Shift+W | Full |
 | S35 | 7 | Uninstall wizard | First page, Glass Window entry | Right after starting uninstall | Crop |
-| S36 | 7 | Message box | The keep-or-wipe ("remove everything") question | At the keep-or-wipe step | Crop |
+| S36 | 7 | Message box | The keep-or-wipe ("remove everything") question - only appears when `config.toml` or `gate.cred` exists | At the keep-or-wipe step | Crop |
 | S37 | 7 | Desktop | Ordinary Windows desktop, taskbar, no Glass anywhere | Right after uninstall finishes | Full |
 
 **Count: 37 placeholders (S01–S37), 38 images** (S30 is two shots).
