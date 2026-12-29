@@ -17,8 +17,8 @@ use windows::core::{w, Error, Result, HRESULT, HSTRING};
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, REG_OPTION_NON_VOLATILE,
-    REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, REG_DWORD,
+    REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::UI::Shell::IsUserAnAdmin;
 
@@ -69,7 +69,8 @@ pub fn run_command(exe: &Path) -> String {
 /// part of it: status never reads, carries, or prints it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AutoLogonStatus {
-    /// Whether `AutoAdminLogon` is on, the value being "1".
+    /// Whether `AutoAdminLogon` is on: a `REG_SZ` holding a non-zero
+    /// number, or a `REG_DWORD` that is non-zero.
     pub enabled: bool,
     /// The account name Windows would sign in, if one is stored.
     pub user: Option<String>,
@@ -119,8 +120,7 @@ pub fn is_elevated() -> bool {
 /// needs no elevation; the password is never read, carried, or printed.
 pub fn autologon_status() -> AutoLogonStatus {
     AutoLogonStatus {
-        enabled: get_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, AUTO_ADMIN_LOGON)
-            .is_some_and(|v| v == "1"),
+        enabled: auto_admin_logon_enabled(HKEY_LOCAL_MACHINE, WINLOGON_KEY, AUTO_ADMIN_LOGON),
         user: get_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, DEFAULT_USER_NAME),
         domain: get_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, DEFAULT_DOMAIN_NAME),
     }
@@ -140,7 +140,9 @@ pub fn autologon_configured() -> bool {
 /// and domain first, the switch last, so a failure half-way leaves auto
 /// sign-in off. (Windows flips `AutoAdminLogon` back to 0 when
 /// `DefaultPassword` is missing, KB 324737, which is why the password
-/// and the switch are written together.) Needs elevation; the caller
+/// and the switch are written together.) Once the password is in, a
+/// failed write takes back everything written so far: no plaintext left
+/// in the registry with no function. Needs elevation; the caller
 /// checks, and the check is repeated here so the function cannot be
 /// called by accident. The password is written and never returned. The
 /// domain is written empty: this is for a non-domain machine, and the
@@ -149,10 +151,21 @@ pub fn autologon_set(user: &str, password: &str) -> Result<()> {
     if !is_elevated() {
         return Err(not_elevated());
     }
-    set_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, DEFAULT_USER_NAME, user)?;
-    set_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, DEFAULT_PASSWORD, password)?;
-    set_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, DEFAULT_DOMAIN_NAME, "")?;
-    set_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, AUTO_ADMIN_LOGON, "1")
+    let mut written: Vec<&'static str> = Vec::new();
+    for (name, value) in autologon_write_plan(user, password) {
+        if let Err(e) = set_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, name, value) {
+            if rollback_needed(&written) {
+                for done in &written {
+                    // Best effort: a value that will not delete stays, but
+                    // the switch was never written, so sign-in is still off.
+                    let _ = delete_string(HKEY_LOCAL_MACHINE, WINLOGON_KEY, done);
+                }
+            }
+            return Err(e);
+        }
+        written.push(name);
+    }
+    Ok(())
 }
 
 /// Turn auto sign-in off: delete the four Winlogon values, each if it is
@@ -174,6 +187,88 @@ fn not_elevated() -> Error {
         HRESULT::from_win32(ERROR_ACCESS_DENIED.0),
         "this needs an elevated prompt",
     )
+}
+
+/// The four writes of the on path, in order: user, password, domain, and
+/// the switch last, so a failure half-way leaves auto sign-in off. The
+/// domain is written empty: this is for a non-domain machine.
+fn autologon_write_plan<'a>(user: &'a str, password: &'a str) -> [(&'static str, &'a str); 4] {
+    [
+        (DEFAULT_USER_NAME, user),
+        (DEFAULT_PASSWORD, password),
+        (DEFAULT_DOMAIN_NAME, ""),
+        (AUTO_ADMIN_LOGON, "1"),
+    ]
+}
+
+/// Whether a failed write must take back what was written: only once the
+/// password is in the registry. A failure before or at the password write
+/// leaves no plaintext behind, so there is nothing to clean up; a failure
+/// after it would leave the name and the password with no function.
+fn rollback_needed(written: &[&'static str]) -> bool {
+    written.contains(&DEFAULT_PASSWORD)
+}
+
+/// Is the `AutoAdminLogon` switch on? Type-tolerant, so status agrees
+/// with the type-agnostic `autologon_configured`: a third-party tool that
+/// writes `1` as a `REG_DWORD` must not read as off while `off` would
+/// then delete it. Reads the type and the data; the password is never
+/// touched.
+fn auto_admin_logon_enabled(hkey: HKEY, subkey: &str, name: &str) -> bool {
+    let Ok(key) = open(hkey, subkey, KEY_READ) else {
+        return false;
+    };
+    let name = HSTRING::from(name);
+    let mut vtype = REG_VALUE_TYPE(0);
+    let mut size = 0u32;
+    let status =
+        unsafe { RegQueryValueExW(key, &name, None, Some(&mut vtype), None, Some(&mut size)) };
+    if !status.is_ok() {
+        let _ = unsafe { RegCloseKey(key) };
+        return false;
+    }
+    let mut buf = vec![0u8; size as usize];
+    let status = unsafe {
+        RegQueryValueExW(
+            key,
+            &name,
+            None,
+            Some(&mut vtype),
+            Some(buf.as_mut_ptr()),
+            Some(&mut size),
+        )
+    };
+    let _ = unsafe { RegCloseKey(key) };
+    status.is_ok() && value_counts_as_enabled(vtype, &buf)
+}
+
+/// Does a stored switch value count as on? A `REG_SZ` counts when its
+/// content is a non-zero number; a `REG_DWORD` counts when it is
+/// non-zero. Anything else — an unknown type, a string that is not a
+/// number, a zero — is off.
+fn value_counts_as_enabled(reg_type: REG_VALUE_TYPE, data: &[u8]) -> bool {
+    if reg_type == REG_DWORD {
+        let Ok(bytes) = <[u8; 4]>::try_from(data) else {
+            return false;
+        };
+        return u32::from_le_bytes(bytes) != 0;
+    }
+    if reg_type == REG_SZ {
+        // UTF-16 units with the trailing null Windows writes: cut it,
+        // decode, and the content must be a non-zero number.
+        let units: Vec<u16> = data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_le_bytes(pair))
+            .collect();
+        let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+        return String::from_utf16_lossy(&units[..end])
+            .trim()
+            .parse::<i64>()
+            .is_ok_and(|n| n != 0);
+    }
+    false
 }
 
 /// The bytes of a `REG_SZ` value: UTF-16LE, with the trailing null the
@@ -329,5 +424,61 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(autologon_summary(&bare), "auto sign-in is on.");
+    }
+
+    #[test]
+    fn the_on_path_writes_the_switch_last() {
+        let plan = autologon_write_plan("ci-user", "not-a-real-password");
+        assert_eq!(plan[0].0, DEFAULT_USER_NAME);
+        assert_eq!(plan[1].0, DEFAULT_PASSWORD);
+        assert_eq!(plan[2].0, DEFAULT_DOMAIN_NAME);
+        assert_eq!(plan[3].0, AUTO_ADMIN_LOGON, "the switch goes last");
+        assert_eq!(plan[0].1, "ci-user");
+        assert_eq!(plan[2].1, "", "the domain is written empty");
+        assert_eq!(plan[3].1, "1");
+    }
+
+    #[test]
+    fn rollback_is_only_needed_once_the_password_is_in() {
+        assert!(
+            !rollback_needed(&[]),
+            "nothing written, nothing to take back"
+        );
+        assert!(
+            !rollback_needed(&[DEFAULT_USER_NAME]),
+            "a failure at the password write leaves no plaintext"
+        );
+        assert!(
+            rollback_needed(&[DEFAULT_USER_NAME, DEFAULT_PASSWORD]),
+            "a failure after the password leaves plaintext with no function"
+        );
+    }
+
+    #[test]
+    fn a_dword_switch_counts_when_it_is_non_zero() {
+        let one = 1u32.to_le_bytes();
+        assert!(value_counts_as_enabled(REG_DWORD, &one));
+        let seven = 7u32.to_le_bytes();
+        assert!(value_counts_as_enabled(REG_DWORD, &seven));
+        let zero = 0u32.to_le_bytes();
+        assert!(!value_counts_as_enabled(REG_DWORD, &zero));
+        assert!(
+            !value_counts_as_enabled(REG_DWORD, &[1, 2]),
+            "a DWORD that is not four bytes is not a switch"
+        );
+    }
+
+    #[test]
+    fn a_string_switch_counts_when_it_holds_a_non_zero_number() {
+        assert!(value_counts_as_enabled(REG_SZ, &wide_bytes("1")));
+        assert!(value_counts_as_enabled(REG_SZ, &wide_bytes("01")));
+        assert!(!value_counts_as_enabled(REG_SZ, &wide_bytes("0")));
+        assert!(!value_counts_as_enabled(REG_SZ, &wide_bytes("00")));
+        assert!(!value_counts_as_enabled(REG_SZ, &wide_bytes("abc")));
+        assert!(!value_counts_as_enabled(REG_SZ, &wide_bytes("")));
+        assert!(
+            !value_counts_as_enabled(REG_VALUE_TYPE(999), &wide_bytes("1")),
+            "an unknown type is not a switch"
+        );
     }
 }
