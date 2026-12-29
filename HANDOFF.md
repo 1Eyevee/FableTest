@@ -77,7 +77,7 @@ Safety rules, which are part of the design:
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
 | 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | **Built and run on GitHub's Windows machine; smoke test passes** (run 35, commit `d567f43`). Pull request 3, waiting for the owner to merge. |
-| 4 | Sign-in screen and lock | **In progress**: decided 2026-12-29. 4a (core state machine), 4b (credential), 4c (gate window) and 4d (lock integration, plus the hatch watch that lifts the cover when the desktop is gone) built and reviewed; CI pending. |
+| 4 | Sign-in screen and lock | **Built and smoke-tested on GitHub's Windows machine** (run 41, commit `e75c08d`): 4a (core state machine), 4b (credential), 4c (gate window), 4d (lock integration + the hatch watch). The gate itself awaits the owner's first live test. Pull request 4, waiting for the owner to merge. |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
 | 6 | Guide with pictures | Not started |
 
