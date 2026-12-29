@@ -2,7 +2,7 @@
 
 /// Seconds a run must last to count as healthy.
 pub const HEALTHY: u64 = 60;
-/// Quick crashes in a row after which Glass Desktop stays off and Windows starts normally.
+/// Quick crashes in a row after which Glass Window stays off and Windows starts normally.
 pub const LIMIT: u32 = 3;
 
 /// How many quick crashes in a row there are after a run that lasted `uptime` seconds.

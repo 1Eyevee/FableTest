@@ -1,8 +1,9 @@
 //! The Glass password. The owner's Microsoft account password cannot be checked
 //! by Windows, so the gate checks a password the owner sets here, stored as a
-//! salted PBKDF2-SHA256 hash in `%LOCALAPPDATA%\GlassDesktop\gate.cred`. The
+//! salted PBKDF2-SHA256 hash in `%LOCALAPPDATA%\GlassWindow\gate.cred`. The
 //! password itself is never stored and never logged.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use windows::core::Result;
@@ -10,13 +11,14 @@ use windows::core::PWSTR;
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameDisplay};
 use windows::Win32::Security::Cryptography::{
     BCryptCloseAlgorithmProvider, BCryptDeriveKeyPBKDF2, BCryptGenRandom,
-    BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS,
+    BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_ALG_HANDLE_HMAC_FLAG,
     BCRYPT_SHA256_ALGORITHM, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
 };
 
-/// PBKDF2 rounds for the hash. The count is stored in the file, so a file made
-/// with another count is still checked with its own.
-const ITERATIONS: u32 = 100_000;
+/// PBKDF2 rounds for the hash, following OWASP's guidance for
+/// PBKDF2-HMAC-SHA256. The count is stored in the file, so a file made with
+/// another count is still checked with its own.
+const ITERATIONS: u32 = 600_000;
 /// Salt and hash lengths, both fixed by SHA256.
 const SALT_LEN: usize = 16;
 const HASH_LEN: usize = 32;
@@ -31,27 +33,65 @@ pub struct AccountInfo {
     pub picture: Option<PathBuf>,
 }
 
-/// Is a Glass password set?
-pub fn has_credential() -> bool {
-    std::fs::read(file())
-        .ok()
-        .is_some_and(|b| unpack(&b).is_some())
+/// What the credential file holds, for the gate to tell a machine that never
+/// set a password from one whose stored password it cannot read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    /// No file at all: no password was ever stored, or the file is gone.
+    Absent,
+    /// A file that reads and unpacks as ours.
+    Usable,
+    /// A file that is there but could not be read, or whose bytes are not ours.
+    Corrupt,
 }
 
-/// Store the password: a fresh salt, the hash, and the rounds, in the file.
+/// What the credential file holds, without checking any password.
+pub fn stored() -> Stored {
+    stored_at(&file())
+}
+
+/// What the credential file at `path` holds. Any read error but "no such file"
+/// means the file is there but could not be read: corrupt, not absent.
+fn stored_at(path: &Path) -> Stored {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            if unpack(&bytes).is_some() {
+                Stored::Usable
+            } else {
+                Stored::Corrupt
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored::Absent,
+        Err(_) => Stored::Corrupt,
+    }
+}
+
+/// Is a Glass password set?
+pub fn has_credential() -> bool {
+    stored() == Stored::Usable
+}
+
+/// Store the password: a fresh salt, the hash, and the rounds, written to the
+/// file atomically, so a crash during the write cannot corrupt it.
 pub fn set_credential(password: &str) -> Result<()> {
     let salt = random(SALT_LEN)?;
     let mut hash = [0u8; HASH_LEN];
     derive(password, &salt, ITERATIONS, &mut hash)?;
-    std::fs::write(file(), pack(&salt, ITERATIONS, &hash))?;
-    Ok(())
+    store(&file(), &pack(&salt, ITERATIONS, &hash))
 }
 
 /// Check the password against the stored hash. No file, or a file that is not
 /// ours, is no credential: false.
 pub fn verify(password: &str) -> Result<bool> {
-    let stored = std::fs::read(file()).ok().and_then(|b| unpack(&b));
-    let Some((salt, iterations, expected)) = stored else {
+    let bytes = std::fs::read(file()).ok();
+    check(password, bytes.as_deref())
+}
+
+/// Check the password against the bytes of a credential file. The rounds come
+/// from the bytes, so a file made with another count is still checked with its
+/// own; bytes that are not ours, or no file at all, are no credential: false.
+fn check(password: &str, bytes: Option<&[u8]>) -> Result<bool> {
+    let Some((salt, iterations, expected)) = bytes.and_then(unpack) else {
         return Ok(false);
     };
     let mut hash = [0u8; HASH_LEN];
@@ -70,6 +110,24 @@ pub fn account() -> AccountInfo {
 /// Where the credential file stands, beside the program's other files.
 fn file() -> PathBuf {
     crate::app::dir().join("gate.cred")
+}
+
+/// Write `bytes` to `path` atomically: first to the same name with `.tmp`
+/// behind it, then renamed over the real one. The temporary file stands in the
+/// same folder as the real one, so the rename stays on one volume and is
+/// atomic; a crash during the write leaves the old file whole.
+fn store(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(bytes)?;
+    // The bytes are on the disk before the rename, so a power cut cannot
+    // rename a temporary file that is empty or half-written.
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 /// The bytes of the credential file: magic, salt, rounds, derived hash.
@@ -117,7 +175,10 @@ fn random(count: usize) -> Result<Vec<u8>> {
 }
 
 /// Derive `out` bytes from the password, the salt and the rounds, through
-/// Windows' own cryptography (CNG). The algorithm handle is closed on every path.
+/// Windows' own cryptography (CNG). PBKDF2 needs the hash as a keyed hash, a
+/// MAC, so the provider is opened with the HMAC flag; a plain hash handle is
+/// rejected with an invalid-handle error. The algorithm handle is closed on
+/// every path.
 fn derive(password: &str, salt: &[u8], iterations: u32, out: &mut [u8]) -> Result<()> {
     let mut alg = BCRYPT_ALG_HANDLE::default();
     let status = unsafe {
@@ -125,7 +186,7 @@ fn derive(password: &str, salt: &[u8], iterations: u32, out: &mut [u8]) -> Resul
             &mut alg,
             BCRYPT_SHA256_ALGORITHM,
             None,
-            BCRYPT_OPEN_ALGORITHM_PROVIDER_FLAGS(0),
+            BCRYPT_ALG_HANDLE_HMAC_FLAG,
         )
     };
     if !status.is_ok() {
@@ -278,5 +339,83 @@ mod tests {
         assert!(!is_picture(Path::new("a.bmp")));
         assert!(!is_picture(Path::new("a.txt")));
         assert!(!is_picture(Path::new("picture")));
+    }
+
+    /// A scratch folder under the system's temp folder, removed when the test
+    /// ends, so the file tests never touch the program's own files.
+    struct Scratch(PathBuf);
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            let dir = std::env::temp_dir().join(format!("glass-cred-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("the scratch folder is made");
+            Scratch(dir)
+        }
+    }
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_garbage_file_reads_as_corrupt_not_absent() {
+        let s = Scratch::new("classify");
+        let cred = s.0.join("gate.cred");
+        assert_eq!(stored_at(&cred), Stored::Absent, "no file is absent");
+        std::fs::write(&cred, b"not ours at all").expect("the file is written");
+        assert_eq!(
+            stored_at(&cred),
+            Stored::Corrupt,
+            "a file that is there but not ours is corrupt, not absent"
+        );
+        std::fs::write(&cred, pack(&salt(), 100_000, &hash())).expect("the file is written");
+        assert_eq!(
+            stored_at(&cred),
+            Stored::Usable,
+            "a whole file of ours is usable"
+        );
+    }
+
+    #[test]
+    fn the_store_renames_and_leaves_no_temp_file() {
+        let s = Scratch::new("store");
+        let cred = s.0.join("gate.cred");
+        let bytes = pack(&salt(), 100_000, &hash());
+        store(&cred, &bytes).expect("the store writes");
+        assert_eq!(std::fs::read(&cred).expect("the file reads"), bytes);
+        assert!(
+            !s.0.join("gate.cred.tmp").exists(),
+            "the temporary file is renamed away"
+        );
+        // A second store replaces the old file the same way, and leaves no
+        // temporary file behind either.
+        let other = pack(&[1u8; SALT_LEN], 200_000, &[2u8; HASH_LEN]);
+        store(&cred, &other).expect("the store overwrites");
+        assert_eq!(std::fs::read(&cred).expect("the file reads"), other);
+        assert!(!s.0.join("gate.cred.tmp").exists());
+    }
+
+    #[test]
+    fn an_old_rounds_file_still_verifies() {
+        // The rounds live in the file, so a file made with the old count is
+        // still checked with its own, not with the new one.
+        let pw = "correct horse battery staple";
+        let old = 100_000;
+        let mut hash = [0u8; HASH_LEN];
+        derive(pw, &[3u8; SALT_LEN], old, &mut hash).expect("the derive runs");
+        let bytes = pack(&[3u8; SALT_LEN], old, &hash);
+        assert!(
+            check(pw, Some(&bytes[..])).expect("the check runs"),
+            "the old file verifies"
+        );
+        assert!(
+            !check("wrong", Some(&bytes[..])).expect("the check runs"),
+            "a wrong password fails"
+        );
+        assert!(
+            !check(pw, None).expect("the check runs"),
+            "no file is no credential"
+        );
     }
 }

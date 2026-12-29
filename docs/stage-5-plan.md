@@ -1,6 +1,6 @@
 # Stage 5 plan: settings window, installer, uninstaller, start with Windows
 
-Status: proposed 2026-12-28, on branch `stage-4-signin` (HEAD `74f868f`). Nothing here is built yet.
+Status: in progress — §10's questions are answered; 5a, 5b and 5c are building in parallel worktrees on branch `stage-5-installer`.
 This is the plan for the last build stage before the guide: a settings window that edits the
 config, the start-with-Windows and auto sign-in mechanism the stage 4 plan left to stage 5, and
 the installer and uninstaller that put `glass.exe` on the owner's PC — built and tested on
@@ -22,10 +22,10 @@ From HANDOFF.md:
   any time (registered on the host window, `crates/shell/src/win.rs:266`); the guard restarts
   the shell after crashes and stays off after three quick crashes
   (`crates/core/src/guard.rs`, `LIMIT = 3`, `HEALTHY = 60`); the note of what the taskbar was
-  like is written to `%LOCALAPPDATA%\GlassDesktop\taskbar.txt` *before* it is hidden and
+  like is written to `%LOCALAPPDATA%\GlassWindow\taskbar.txt` *before* it is hidden and
   removed when the taskbar comes back.
 - The product name and the licence are still open: this plan uses the working name
-  "Glass Desktop" and the MIT placeholder throughout, and flags both in §10.
+  "Glass Window" and the MIT placeholder throughout, and flags both in §10.
 - Hard limits: build in the cloud only; nothing is installed, run, or changed on the owner's
   PC by agents; verification is CI-only (GitHub Actions `windows-latest`: `cargo fmt --all
   --check`, `cargo clippy --workspace --all-targets --locked` with `RUSTFLAGS=-Dwarnings`,
@@ -44,14 +44,14 @@ What exists to build on (all read for this plan):
 - `crates/shell/src/app.rs` — `App` holds `cfg: Config` and paints from it; the config is
   loaded at `app.rs:278` (`dir()/config.toml`, defaults written if absent) and saved by
   `App::save` at `app.rs:1422` (`dir().join("config.toml")` + `to_text()`). `dir()` is
-  `%LOCALAPPDATA%\GlassDesktop` (`app.rs:59`). The `Act` enum (`app.rs:105`) is what clicks
+  `%LOCALAPPDATA%\GlassWindow` (`app.rs:59`). The `Act` enum (`app.rs:105`) is what clicks
   ask for; the logo menu is a `Menu` of rows `Option<(String, Act)>` built around
   `app.rs:688` ("Sleep", "Lock for real", "Back to Windows"). Windows like `Controls`,
   `Launch`, `Find` are structs in `app.rs` drawn each frame — the settings window follows
   that pattern.
-- `crates/shell/src/win.rs` — one registered message per ask (`GlassDesktopQuit`,
-  `GlassDesktopWinKey`, `GlassDesktopOpenLauncher`, `GlassDesktopOpenControls`,
-  `GlassDesktopNotify`, `GlassDesktopGate`, `GlassDesktopVolume`, `win.rs:186`–`209`), each
+- `crates/shell/src/win.rs` — one registered message per ask (`GlassWindowQuit`,
+  `GlassWindowWinKey`, `GlassWindowOpenLauncher`, `GlassWindowOpenControls`,
+  `GlassWindowNotify`, `GlassWindowGate`, `GlassWindowVolume`, `win.rs:186`–`209`), each
   with an `ask_*` function that finds the host window and posts to it, retrying for two
   seconds (`notify`, `win.rs:442`). The host window also registers the Ctrl+Alt+Shift+W
   hotkey and the session watch.
@@ -70,7 +70,7 @@ What exists to build on (all read for this plan):
 | Auto sign-in at boot via `AutoAdminLogon` (HKLM `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`: `AutoAdminLogon`, `DefaultUserName`, `DefaultPassword`, `DefaultDomainName`) | The installer sets these, elevated, with the password typed **by the owner at install time**. No agent sees or stores it. The uninstaller clears them. |
 | The gate is a cover over an already-unlocked session; `gate.cred` (salted PBKDF2) is separate from the Windows password | Unchanged. The settings window edits `signin.enabled` / `signin.picture` only; it never touches `gate.cred` (that stays `--set-credential`). |
 | Ctrl+Alt+Shift+W hatch, the guard's 3-strikes rule, the `taskbar.txt` note | Untouched by every mechanism below; the uninstall path explicitly restores the taskbar before removing files. |
-| Name and licence are open | Working name "Glass Desktop" and MIT placeholder everywhere; both flagged in §10. |
+| Name and licence are open | Working name "Glass Window" and MIT placeholder everywhere; both flagged in §10. |
 
 ## 3. Milestone split
 
@@ -144,7 +144,7 @@ Three ways, all following existing patterns:
   menu beside "Lock for real" and "Back to Windows" (`app.rs:688`–`696`).
 - **A CLI flag.** `glass --settings` in the dispatch of `main.rs:55`, following
   `--launcher` / `--controls`: it calls a new `win::ask_settings()`.
-- **The registered message.** `GlassDesktopOpenSettings` registered in `win::register`
+- **The registered message.** `GlassWindowOpenSettings` registered in `win::register`
   (`win.rs:211`–`241`, added to the `IDS` array), an `ask_settings()` beside `ask_gate()`
   (`win.rs:433`), and the message becomes an event in the queue like the others — the
   window procedure only queues, the loop in `app::run` drains. `notify()`'s two-second
@@ -178,7 +178,7 @@ logon* (the Run key, per user, no admin) and *whether Windows asks for a passwor
 (auto sign-in, machine-wide, admin, the owner's password).
 
 **The Run key — start with Windows, both modes.**
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `GlassDesktop`, of the installed
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `GlassWindow`, of the installed
 `glass.exe` full path. This is the start-with-Windows mechanism whether or not auto sign-in
 is on: with auto sign-in, Windows logs the owner in and the Run key starts glass; without
 it, the owner signs in as usual and the Run key still starts glass. It needs no elevation
@@ -261,11 +261,10 @@ against the alternatives:
 - **A plain script + shortcuts** — no uninstall entry, no elevation handling, no silent
   mode; the owner would uninstall by hand. Rejected.
 
-Availability on CI: the `windows-latest` runner image is expected to carry Inno Setup
-already; this was **not verifiable from here** (the web search was cancelled), so the plan
-makes the first CI run prove it — a step runs `iscc /?` and falls back to
-`choco install innosetup -y` if the compiler is missing. One line of `ci.yml`, decided by
-the first run.
+Availability on CI: **confirmed** — the `windows-latest` image (Windows Server 2025) carries
+Inno Setup 6.7.1 and Chocolatey 2.8.0 preinstalled (verified from the actions/runner-images
+readme). The CI step still guards cheaply: `iscc /?` first, falling back to
+`choco install innosetup -y` only if the compiler is missing — normally a no-op.
 
 ### 6.2 What the installer does
 
@@ -274,13 +273,13 @@ the first run.
   auto sign-in step. The auto sign-in page is offered only when the install runs elevated;
   silent installs skip it entirely (auto sign-in stays off — CI and scripted installs never
   set it).
-- **Files.** `glass.exe` to `{localappdata}\Programs\GlassDesktop` — per-user, recommended
+- **Files.** `glass.exe` to `{localappdata}\Programs\GlassWindow` — per-user, recommended
   (§10 question 3). No system files, no DLLs, nothing registered beyond the keys below.
-- **Shortcuts.** Start Menu folder "Glass Desktop" with the app, and a desktop shortcut;
+- **Shortcuts.** Start Menu folder "Glass Window" with the app, and a desktop shortcut;
   both named with the working name until the owner chooses (§10 question 1). One
   `#define` in the `.iss` carries the name so the change is a single line later.
 - **Run key.** `[Registry]` writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-  value `GlassDesktop`, to the installed exe path — start with Windows, on by default at
+  value `GlassWindow`, to the installed exe path — start with Windows, on by default at
   install, toggleable afterwards in the settings window (5b) and removable by the
   uninstaller.
 - **Auto sign-in (optional, interactive, elevated).** A wizard page explains the trade the
@@ -303,18 +302,18 @@ the first run.
 2. Clear auto sign-in: `glass.exe --autologon off` (deletes the four Winlogon values; needs
    the elevated uninstall to have admin — Inno's uninstall runs elevated when the install
    did).
-3. Remove the Run value (`GlassDesktop` under HKCU `...\CurrentVersion\Run`).
+3. Remove the Run value (`GlassWindow` under HKCU `...\CurrentVersion\Run`).
 4. Remove the Start Menu and desktop shortcuts and the uninstall entry (Inno does the last
    two itself; the `[Registry]` Run value and the Winlogon values are removed by the flags
    and steps above).
-5. **The fate of `%LOCALAPPDATA%\GlassDesktop` — recommendation: keep it.** `config.toml`
+5. **The fate of `%LOCALAPPDATA%\GlassWindow` — recommendation: keep it.** `config.toml`
    and `gate.cred` are the owner's settings and their Glass password; deleting them on
    uninstall would silently reset everything and could lock the owner out of their own gate
    on a reinstall. The transient state files (`taskbar.txt`, `gate.txt`, `crash.txt`,
    `notify.txt`) are removed regardless — they are runtime state, not settings, and a stale
    `gate.txt` would make a reinstall raise the gate forever. A wizard checkbox "also remove
    my settings and Glass password" offers the clean wipe for owners who want it (§10
-   question 4). The program folder `{localappdata}\Programs\GlassDesktop` is removed.
+   question 4). The program folder `{localappdata}\Programs\GlassWindow` is removed.
 
 ### 6.4 CI build step
 
@@ -382,7 +381,7 @@ the exact code the installer uses:
 Installer and uninstaller (5c), from the CI-built artifact:
 
 - Silent install: `glass-setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART`, bounded wait.
-  Then check: `glass.exe` in `{localappdata}\Programs\GlassDesktop`; the Start Menu and
+  Then check: `glass.exe` in `{localappdata}\Programs\GlassWindow`; the Start Menu and
   desktop shortcuts exist; the HKCU Run value exists; the uninstall entry exists with a
   working `UninstallString`; silent install did **not** set auto sign-in (`--autologon
   status` → not set; the four Winlogon values absent).
@@ -390,7 +389,7 @@ Installer and uninstaller (5c), from the CI-built artifact:
   (no credential on a fresh runner). Neither opens a window that could hang.
 - Uninstall: run the `UninstallString` silently, bounded. Then check: shortcuts gone; Run
   value gone; Winlogon values gone; the program folder gone; `taskbar.txt` absent; no glass
-  process; and `%LOCALAPPDATA%\GlassDesktop\config.toml` **kept** (the default-keep policy,
+  process; and `%LOCALAPPDATA%\GlassWindow\config.toml` **kept** (the default-keep policy,
   §6.3) — with a second pass using the "remove everything" option checking it is then gone.
 - The whole installer sequence is one appended block in `smoke.ps1`, after the existing
   checks, ending with the machine as it started (taskbar visible, no keys, no shortcuts).
@@ -423,12 +422,14 @@ Said plainly, as HANDOFF requires:
 | The guard's 3-strikes rule counts settings restarts as quick crashes | A restart under 60 s counts; three in a row makes the guard give up — and giving up restores the taskbar, the safe outcome. Disclosed; the manual restart path remains. |
 | The Run key starts glass before the desktop is ready, adding to the boot flash | The flash is the accepted price of keeping Explorer as the shell; a scheduled-task-at-logon start is the fast-follow if the flash proves worse than stage 4 predicted. |
 | An unsigned installer frightens the owner's PC (SmartScreen) | Expected; the owner runs the installer themselves, per the hard limit; HANDOFF says what to click. |
-| Inno Setup is not on the runner image | The first CI run proves it (`iscc /?`); the choco fallback is one line. |
+| Inno Setup is not on the runner image | Resolved: confirmed preinstalled (6.7.1 on the windows-2025 image, per the runner-images readme); the `iscc /?` guard and choco fallback stay as a cheap no-op safety. |
 | The uninstaller hangs on a wedged glass copy | Every uninstall step is bounded with a timeout and a `throw`; `--quit`/`--restore` run first so the taskbar comes back even if the rest fails. |
 
 ## 10. Open questions for the owner
 
-1. **The name.** "Glass Desktop" is a working name; it lives in `APP`
+**Owner answers, recorded:** (1) The name is **Glass Window** — confirmed, and the rename has landed in the code and docs. (2) Licence: **MIT**, confirmed. (3) Install location: **per-user**, `{localappdata}\Programs\GlassWindow`, confirmed. (4) Uninstall **keeps** `config.toml` and `gate.cred` by default, with a "remove everything" checkbox, confirmed. (5) Deferred as recommended — auto sign-in stays installer-only in v1. (6) and (7) stand as written. The items below are kept for history.
+
+1. **The name.** "Glass Window" is a working name; it lives in `APP`
    (`crates/core/src/lib.rs`), the config's `name`, the shortcuts, and the installer. When
    the owner chooses, it is a handful of one-line changes — but the installer and the
    shortcuts should be built with the real name before the owner installs, so the question
@@ -436,7 +437,7 @@ Said plainly, as HANDOFF requires:
 2. **The licence.** `Cargo.toml` says MIT as a placeholder, not as the owner's decision
    (HANDOFF). The repository is public; nothing should be published under a licence the
    owner has not chosen. Ask before the first release artifact leaves CI.
-3. **Install location.** Recommended: per-user, `{localappdata}\Programs\GlassDesktop` — no
+3. **Install location.** Recommended: per-user, `{localappdata}\Programs\GlassWindow` — no
    admin needed for the files, the Run key is HKCU, and it matches where the program's
    data already lives. The alternative (Program Files) needs admin for everything and buys
    nothing here. Confirm the recommendation.
@@ -504,8 +505,10 @@ tree at HEAD `74f868f`.
 
 **Not verified, and said so in the plan:**
 
-- Inno Setup's presence on the `windows-latest` runner image (the web search was cancelled;
-  §6.1 makes the first CI run prove it, with a choco fallback).
+- Inno Setup's presence on the `windows-latest` runner image — **resolved after drafting:**
+  confirmed preinstalled (InnoSetup 6.7.1 and Chocolatey 2.8.0 on the windows-2025 image, per
+  the actions/runner-images readme); the §6.1 `iscc /?` guard and choco fallback stay as a
+  cheap no-op.
 - The Run-key path (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), the Startup
   folder, and the uninstall-entry key are Windows conventions, not windows-rs APIs — they
   are not in the crate source. The Run key is exercised for real on the runner in §8.2,

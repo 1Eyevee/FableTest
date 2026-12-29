@@ -227,7 +227,7 @@ in `glass-desktop`, event-queue window procedure, units of 1/96 inch.
     (wrong password / account disabled / cannot check).
   - `glass`: salted hash comparison (hash chosen once in the spike; e.g. PBKDF2 via
     `RSA Platform`-free pure-Rust crate or Windows CNG — decide in the spike). The hash
-    file lives in `%LOCALAPPDATA%\GlassDesktop\` with tight ACLs; never logged.
+    file lives in `%LOCALAPPDATA%\GlassWindow\` with tight ACLs; never logged.
 - `current_account() -> (name, domain, display_name, picture_path)`:
   `GetUserNameExW(NameDisplay)` for the shown name; account picture from
   `%APPDATA%\Microsoft\Windows\AccountPictures` (fall back to a painted circle with the
@@ -261,7 +261,7 @@ in `glass-desktop`, event-queue window procedure, units of 1/96 inch.
   `WTS_SESSION_LOCK`/`UNLOCK` and resume-from-sleep, if the gate mode is "locked", raise
   the gate again. This covers: the owner resumed from sleep, or used CAD → Lock and came
   back through the *real* unlock — the gate re-covers the session afterwards.
-- Lock-state marker: `%LOCALAPPDATA%\GlassDesktop\gate.txt` exists while the gate is up
+- Lock-state marker: `%LOCALAPPDATA%\GlassWindow\gate.txt` exists while the gate is up
   (same pattern as `taskbar.txt`). A restarted instance reads it and re-raises the gate,
   so a crash-while-locked + guard-restart ends locked, not exposed. Deleted on success.
 

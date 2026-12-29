@@ -34,6 +34,10 @@ enum Ask {
     Verify(String),
 }
 
+/// The note the setup flow shows when the credential file is there but could
+/// not be read: the owner chooses a new password, and is told why.
+const CORRUPT_FILE_NOTE: &str = "the stored Glass password could not be read — choose a new one";
+
 /// The gate's own state, apart from its window: what is typed, the first line of a
 /// setup awaiting its second, and the note the hint line shows. It is pure: the
 /// window asks the world what `enter` returns and tells the answer back with
@@ -46,20 +50,28 @@ struct Gate {
 }
 
 impl Gate {
-    /// A gate with a credential asks for it; one without starts the setup flow.
-    fn new(has_credential: bool) -> Gate {
-        Gate {
-            state: if has_credential {
-                GateState::Locked {
-                    attempts: 0,
-                    cool_until_ms: 0,
-                }
-            } else {
-                GateState::Setup
+    /// A gate with a readable credential asks for it; one without starts the
+    /// setup flow. A file that is there but could not be read starts the setup
+    /// flow too, and leaves a note, so the owner is not left choosing a new
+    /// password without being told the old one could not be read.
+    fn new(stored: auth::Stored) -> Gate {
+        let state = match stored {
+            auth::Stored::Usable => GateState::Locked {
+                attempts: 0,
+                cool_until_ms: 0,
             },
+            auth::Stored::Absent | auth::Stored::Corrupt => GateState::Setup,
+        };
+        let note = if stored == auth::Stored::Corrupt {
+            CORRUPT_FILE_NOTE.to_string()
+        } else {
+            String::new()
+        };
+        Gate {
+            state,
             typed: String::new(),
             first: None,
-            note: String::new(),
+            note,
         }
     }
 
@@ -203,7 +215,7 @@ fn config() -> Config {
 
 /// The mutex the gate holds while it is up. One gate at a time: a second
 /// `--gate` sees it and ends, and the desktop asks `alive()` before starting one.
-const SINGLE: &str = "GlassDesktopGateSingle";
+const SINGLE: &str = "GlassWindowGateSingle";
 
 /// Whether a gate is up: the mutex exists while the gate program holds it, and
 /// is gone when the gate ends or crashes. The desktop asks once a second, so a
@@ -332,7 +344,7 @@ pub fn run() -> Result<()> {
     let (w, h, k) = win::screen();
     let acct = auth::account();
     let mut view = View {
-        gate: Gate::new(auth::has_credential()),
+        gate: Gate::new(auth::stored()),
         picture: picture_of(&cfg, &acct),
         layout: signin::layout(w as f64 / k as f64, h as f64 / k as f64),
         acct,
@@ -657,6 +669,7 @@ fn paint(glass: &Glass, gfx: &Gfx, v: &View, now: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::auth::Stored;
 
     #[test]
     fn a_gate_with_no_desktop_never_lifts_on_its_own() {
@@ -698,7 +711,7 @@ mod tests {
 
     #[test]
     fn the_setup_asks_for_its_line_twice_and_stores_the_same_one() {
-        let mut g = Gate::new(false);
+        let mut g = Gate::new(Stored::Absent);
         assert_eq!(g.state, GateState::Setup);
         assert_eq!(g.hint(0), "Choose a Glass password");
         type_line(&mut g, "abc", 0);
@@ -716,7 +729,7 @@ mod tests {
 
     #[test]
     fn a_setup_line_that_is_not_typed_twice_starts_over() {
-        let mut g = Gate::new(false);
+        let mut g = Gate::new(Stored::Absent);
         type_line(&mut g, "abc", 0);
         g.enter(0);
         type_line(&mut g, "abd", 0);
@@ -738,9 +751,9 @@ mod tests {
 
     #[test]
     fn an_empty_line_is_never_asked_for() {
-        let mut g = Gate::new(false);
+        let mut g = Gate::new(Stored::Absent);
         assert_eq!(g.enter(0), Ask::Nothing);
-        let mut l = Gate::new(true);
+        let mut l = Gate::new(Stored::Usable);
         assert_eq!(l.enter(0), Ask::Nothing);
         type_line(&mut l, "x", 0);
         l.backspace(0);
@@ -749,7 +762,7 @@ mod tests {
 
     #[test]
     fn the_locked_gate_checks_and_counts() {
-        let mut g = Gate::new(true);
+        let mut g = Gate::new(Stored::Usable);
         assert_eq!(g.hint(0), "Enter your Glass password");
         type_line(&mut g, "x", 0);
         assert_eq!(g.enter(0), Ask::Verify("x".into()));
@@ -771,7 +784,7 @@ mod tests {
 
     #[test]
     fn a_cooldown_silences_the_field_and_counts_down() {
-        let mut g = Gate::new(true);
+        let mut g = Gate::new(Stored::Usable);
         for i in 0..5 {
             type_line(&mut g, "x", i as u64);
             g.enter(i as u64);
@@ -794,7 +807,7 @@ mod tests {
 
     #[test]
     fn control_characters_never_reach_the_field() {
-        let mut g = Gate::new(true);
+        let mut g = Gate::new(Stored::Usable);
         g.type_char('\r', 0);
         g.type_char('\n', 0);
         g.type_char('\u{0}', 0);
@@ -836,5 +849,40 @@ mod tests {
         assert_eq!(edge[2], edge[3], "the red follows the opacity");
         assert_eq!(edge[0], 0);
         assert_eq!(edge[1], 0);
+    }
+
+    #[test]
+    fn a_corrupt_file_starts_the_setup_with_a_note() {
+        let mut g = Gate::new(Stored::Corrupt);
+        assert_eq!(
+            g.state,
+            GateState::Setup,
+            "the setup flow recovers a corrupt file"
+        );
+        assert_eq!(
+            g.hint(0),
+            CORRUPT_FILE_NOTE,
+            "the note says the old password could not be read"
+        );
+        // The first character typed clears the note; the setup then goes on as
+        // usual, and the gate opens on the newly stored password.
+        type_line(&mut g, "a", 0);
+        assert_eq!(g.hint(0), "Choose a Glass password");
+        assert_eq!(g.enter(0), Ask::Nothing);
+        type_line(&mut g, "a", 0);
+        assert_eq!(g.enter(0), Ask::Store("a".into()));
+        g.answered(0, true);
+        assert!(g.open());
+    }
+
+    #[test]
+    fn an_absent_file_starts_the_setup_in_silence() {
+        let g = Gate::new(Stored::Absent);
+        assert_eq!(g.state, GateState::Setup);
+        assert_eq!(
+            g.hint(0),
+            "Choose a Glass password",
+            "no note when there was never a file"
+        );
     }
 }
