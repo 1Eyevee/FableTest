@@ -1,6 +1,6 @@
 # Glass Desktop: handoff
 
-Last updated 2026-12-28, during stage 1. This file is enough to continue the work without any other context.
+Last updated 2026-12-28, during stage 2. This file is enough to continue the work without any other context.
 
 ## The goal
 
@@ -36,6 +36,7 @@ program themselves, when they choose to. Do not ask to connect to the PC.
 3. Own welcome screen with no password.
 
 Ask again before building stage 4. Option 1 changes the PC's security, so it needs the owner's explicit choice.
+Also still open: the name (a working name so far) and the licence (`Cargo.toml` says MIT as a placeholder).
 
 ## What no program can hide
 
@@ -69,17 +70,16 @@ Safety rules, which are part of the design:
 - A second small process (the guard) watches the first. If the main one crashes or is killed, the guard puts the taskbar
   back and starts it again. Three quick crashes in a row and it stays off.
 - No system file is replaced. Nothing is injected into other programs.
+- The Windows key is watched by a low-level hook on a thread of its own: a tap alone opens search, but the key held with
+  another one (Win+E, Win+L, and the rest) stays Windows', and the hook never slows a key down.
 - What the taskbar was like is written to a file *before* it is hidden.
-
-Not in the first version: app menus (File, Edit) in the menu bar; coloured round window buttons on other apps' windows;
-changing the boot logo; replacing virtual desktops and Win+Tab; desktop widgets.
 
 ## Build stages
 
 | Stage | Contents | State |
 |---|---|---|
 | 1 | Menu bar, dock, hiding the taskbar, the way back to Windows | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 1, waiting for the owner to merge. |
-| 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | Not started |
+| 2 | Own desktop (wallpaper, files), launcher, search, taking the Windows key | **Built and run on GitHub's Windows machine; smoke test passes.** Pull request 2, waiting for the owner to merge. |
 | 3 | App switcher (Alt+Tab), control panel, notifications, volume pop-up | Not started |
 | 4 | Sign-in screen and lock (needs the open decision above) | Not started |
 | 5 | Settings window, installer, uninstaller, start with Windows | Not started |
@@ -92,21 +92,29 @@ A Rust workspace. One program, `glass.exe`, no installer yet.
 ```
 crates/core    everything decided without asking Windows; unit-tested, runs on any system
   config.rs    settings (TOML), defaults, clamping
+  desktop.rs   the desktop files: their order, and where each icon stands
   dock.rs      which apps are in the dock; icon positions and magnification; hit testing
   guard.rs     the guard's rule: when to restart after a crash
+  launcher.rs  the launcher grid: where each icon stands; which apps a query keeps
+  search.rs    search: how well a name matches; a safe parser for sums
   taskbar.rs   the note written before the taskbar is hidden
   time.rs      the menu bar clock
 crates/shell   the Windows program
   main.rs      options, single instance, the guard process, crash file
-  app.rs       the bar, the dock, the menus, and the loop that ties them together
-  glass.rs     one piece of glass: window + shadow, live backdrop, tint, content, rim
+  app.rs       the bar, the dock, the desktop, the launcher, the search field, and the loop
+               that ties them together
+  desktop.rs   the desktop files, the painted wallpapers, and putting the real desktop below us
+  glass.rs     one piece of glass: window + shadow, live backdrop, tint, content, rim;
+               and the desktop sheet: the same minus rim, shade and shadow
   gfx.rs       compositor, Direct2D surfaces, text, pictures
-  win.rs       window classes; the window procedure only queues events
-  apps.rs      open windows, program names, icons, activate, launch
+  search.rs    what the search field finds: sums, apps, files, settings, the web
+  win.rs       window classes; the window procedure only queues events; the Windows key hook
+  apps.rs      open windows, program names, icons, activate, launch, the Start Menu's apps
   taskbar.rs   hide and restore the taskbar; reserved strips (app bars)
 .github/workflows/ci.yml   format, lint, tests, release build, then smoke.ps1
-.github/smoke.ps1          runs glass.exe on GitHub's Windows machine, takes screenshots,
-                           checks the taskbar comes back, checks the guard restarts it
+.github/smoke.ps1          runs glass.exe on GitHub's Windows machine, takes screenshots
+                           (before, desktop, search, winkey, launcher, after), checks the
+                           taskbar comes back, checks the guard restarts it
 ```
 
 How it works, in short:
@@ -115,9 +123,16 @@ How it works, in short:
   The Windows compositor (`Windows.UI.Composition`) draws into it: a shadow sprite, then a container clipped to a rounded
   rectangle holding the host backdrop brush (the blurred picture of what is behind the window), a shade and a sheen, then
   the content sprite, then a one-pixel rim. `DWMWA_USE_HOSTBACKDROPBRUSH` is what makes the live blur available.
+- The desktop sheet is the same window below every other one (never top-most, never activated), with a painted gradient
+  wallpaper instead of a blur: the real Windows desktop (Explorer's `Progman`/`WorkerW`) is sent below it, and sent below
+  it again whenever Explorer says it restarted. Our sheet shows the files of both Desktop folders, rescanned every second.
+- The launcher and the search field are glass like the menus: top-most, taking the keyboard, closed by Escape or by
+  losing it. The launcher's field keeps the grid as letters are typed; the search field finds sums (a parser of its own,
+  never an evaluation), Start Menu apps, files of the usual places, Settings places, and the web.
 - Text and icons are painted with Direct2D into composition drawing surfaces. All drawing code works in units of 1/96 inch.
 - The window procedure only writes events into a queue. The loop in `app::run` drains it after each message, so the one
-  mutable `App` is never re-entered.
+  mutable `App` is never re-entered. The Windows key hook runs on a thread of its own and tells the main window by a
+  registered message, which becomes an event like any other.
 - The taskbar is hidden by setting it to auto-hide and hiding its windows. `%LOCALAPPDATA%\GlassDesktop\taskbar.txt`
   exists exactly while it is hidden. The bar and the dock reserve their strips as ordinary app bars.
 - Files: `%LOCALAPPDATA%\GlassDesktop\config.toml` (settings), `taskbar.txt`, `crash.txt` (last crash).
@@ -126,9 +141,9 @@ How it works, in short:
 
 | | |
 |---|---|
-| Core logic (8 unit tests) | Passes: `cargo test -p glass-core` |
-| Whole workspace compiles for Windows | Yes: `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu` with `-Dwarnings` is clean |
-| Running on Windows | Yes, on GitHub's Windows Server 2025 machine: the bar and dock appear, the taskbar is hidden and comes back after `--quit`, the guard restarts it after a forced kill. See the picture below. Menus, clicks and magnification have not been exercised. |
+| Core logic (14 unit tests) | Passes on GitHub's machines: `cargo test --workspace`. The new ones cover the desktop order and layout, the launcher grid and filtering, the search ranking, and the sum parser. |
+| Whole workspace compiles for Windows | CI: `cargo clippy --workspace --all-targets` with `-Dwarnings` must stay clean. |
+| Running on Windows | Stage 1 and stage 2 yes, on GitHub's Windows Server machine. The smoke test runs the bar, the dock, the desktop sheet, the launcher, the search field, the Windows key hook, the taskbar coming back, and the guard restarting it. Screenshots are in the `pictures` artifact of each successful run. |
 | Live glass | Not seen. GitHub's machines have no graphics card and show black for live blur, so the smoke test sets `live_glass = false`. Only the owner can look at it, on their own PC, when they choose to run it. |
 
 ![Stage 1 on GitHub's Windows machine](docs/images/stage-1-ci.png)
@@ -137,13 +152,21 @@ The repository is public because GitHub would not run Actions on it while privat
 
 Not yet exercised, so most likely to hide bugs:
 
-- whether icons from `IShellItemImageFactory::GetImage` arrive with the right alpha and row order (`apps::icon`);
+- whether icons from `IShellItemImageFactory::GetImage` arrive with the right alpha and row order (`apps::icon`), now
+  also for desktop files and Start Menu shortcuts;
+- the Windows key hook: whether `SetWindowsHookExW` installs on CI, whether the tap is swallowed there, and whether the
+  Start menu really stays shut. The smoke test taps it and photographs what happens;
+- whether sending our sheet below Explorer's `Progman`/`WorkerW` really covers the real desktop on a machine with a
+  graphics card, and whether "Show desktop" (Win+D) behaves;
 - menu focus: the menu takes the keyboard with `SetForegroundWindow` and closes on `WM_ACTIVATE` inactive;
 - the dock's window is wider and taller than its glass (room for growing icons), so a margin around it swallows clicks;
 - Explorer showing the taskbar again; it is hidden again once a second (`taskbar::keep_hidden`).
 
-Known shortcuts in stage 1: only the primary screen is used; all Store apps share one dock icon because they run inside
-`ApplicationFrameHost.exe`; the Windows key still opens the Windows Start menu until stage 2 takes it; dark glass only.
+Known shortcuts in stage 2: desktop icons cannot be dragged yet and stand in a fixed order; the wallpaper is painted
+(gradient presets `aurora`, `dusk`, `moss`), a picture file comes with the settings window; the launcher keeps one icon
+per name; the search looks at files a few folders deep and never more than a few thousand; the search field has no
+blinking caret; only the primary screen is used; all Store apps share one dock icon because they run inside
+`ApplicationFrameHost.exe`.
 
 ## Build and run
 
@@ -155,9 +178,11 @@ target\release\glass.exe --try       beside the Windows taskbar, hides nothing: 
 target\release\glass.exe             the real thing: hides the taskbar
 target\release\glass.exe --quit      ends it and brings Windows back
 target\release\glass.exe --restore   brings the taskbar back, whatever happened
+target\release\glass.exe --search    opens the search field of the running copy
+target\release\glass.exe --launcher  opens the launcher of the running copy
 ```
 
-Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
+The Windows key opens search. Ctrl+Alt+Shift+W also ends it. On Linux only checking is possible:
 
 ```
 rustup target add x86_64-pc-windows-gnu
@@ -168,11 +193,12 @@ cargo fmt --all --check
 
 ## Next steps, in order
 
-1. Stage 1's CI is green. After each push, read the `pictures` artifact (`before`, `desktop`, `after`).
+1. Stage 2's CI is the first test of the desktop sheet, the launcher, the search field and the Windows key hook. After
+   each push, read the `pictures` artifact (`before`, `desktop`, `search`, `winkey`, `launcher`, `after`).
 2. The live glass cannot be checked by us (GitHub's machines have no graphics card, and the owner's PC is off limits).
    Say so plainly when handing over; the owner will see it first when they run it themselves.
-3. Merge stage 1, then stage 2: an own desktop window behind everything (wallpaper, Desktop files), the launcher, search,
-   and a low-level keyboard hook on its own thread so the Windows key opens search instead of Start.
+3. Merge stage 1 (pull request 1), then stage 2 (pull request 2), then stage 3: the app switcher (Alt+Tab), the control
+   panel, the notifications, and the volume pop-up.
 4. Ask the sign-in question again before stage 4.
 5. The owner asked for clean, concise code with helpful comments, and long documentation with pictures. The guide (stage 6)
    should use screenshots from the CI run.

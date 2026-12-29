@@ -1,7 +1,10 @@
 //! Everything Glass Desktop decides without asking Windows, so it can be tested anywhere.
 pub mod config;
+pub mod desktop;
 pub mod dock;
 pub mod guard;
+pub mod launcher;
+pub mod search;
 pub mod taskbar;
 pub mod time;
 

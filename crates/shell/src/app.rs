@@ -1,11 +1,15 @@
 //! The program: a menu bar along the top, a dock at the bottom, and the menus they open. One
 //! thread waits for something to happen, changes what it knows, and repaints what that touches.
 use crate::apps::{self, BIN};
+use crate::desktop;
 use crate::gfx::{rect, Align, Color, Gfx, Pixels, Rect};
-use crate::glass::Glass;
+use crate::glass::{Glass, Sheet};
+use crate::search::Act as Found;
+use crate::search::{self, Hit};
 use crate::taskbar::{self, Strip};
 use crate::win::{self, Ev};
 use glass_core::config::Config;
+use glass_core::desktop::File;
 use glass_core::dock::{self, Item, Slot};
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
@@ -29,6 +33,26 @@ const FLOAT: f32 = 8.0;
 const AIR: f32 = 30.0;
 const ROW: f32 = 28.0;
 const TEXT: Color = Color::WHITE;
+/// The launcher's own place in the dock, where a program's path would be.
+const LAUNCHER: &str = "glass:launcher";
+/// One desktop icon's cell, and the icon inside it.
+const CELL_W: f32 = 92.0;
+const CELL_H: f32 = 92.0;
+const DESK_ICON: f32 = 48.0;
+/// Room around the desktop icons: below the bar, and above the dock.
+const DESK_TOP: f32 = BAR_H + 14.0;
+const DESK_SIDE: f32 = 14.0;
+const DESK_BOTTOM: f32 = 104.0;
+/// The launcher: icon, gaps, and the room at the top for its search field.
+const LAUNCH_ICON: f32 = 64.0;
+const LAUNCH_GAP: f32 = 26.0;
+const LAUNCH_LABEL: f32 = 15.0;
+const LAUNCH_TOP: f32 = 96.0;
+/// The search field: its width, the field's height, one line of results, and the padding.
+const FIND_W: f32 = 620.0;
+const FIELD_H: f32 = 52.0;
+const LINE_H: f32 = 42.0;
+const FIND_PAD: f32 = 10.0;
 
 /// Where the program keeps its files: `%LOCALAPPDATA%\GlassDesktop`.
 pub fn dir() -> PathBuf {
@@ -46,6 +70,12 @@ pub fn note() -> PathBuf {
 #[derive(Clone, Debug)]
 enum Act {
     Open(String),
+    /// Open a file or a folder by its full path.
+    Path(String),
+    /// Put text on the clipboard, as a sum's answer.
+    Copy(String),
+    /// Search the web for a phrase.
+    Web(String),
     Pin(String),
     Unpin(String),
     Close(String),
@@ -62,6 +92,33 @@ struct Menu {
     glass: Glass,
     rows: Vec<Option<(String, Act)>>,
     hover: Option<usize>,
+}
+
+/// The desktop sheet, and what stands on it.
+struct Desk {
+    sheet: Sheet,
+    files: Vec<File>,
+    /// The path of the selected file, if one is.
+    sel: Option<String>,
+}
+
+/// The launcher while it is open: every app of the Start menu, and the ones the query keeps.
+struct Launch {
+    glass: Glass,
+    paths: Vec<String>,
+    names: Vec<String>,
+    /// What has been typed in its field.
+    query: String,
+    /// The places in the grid, as indexes into `paths` and `names`.
+    shown: Vec<usize>,
+}
+
+/// The search field while it is open.
+struct Find {
+    glass: Glass,
+    query: String,
+    hits: Vec<Hit>,
+    sel: usize,
 }
 
 pub struct App {
@@ -84,6 +141,12 @@ pub struct App {
     icons: HashMap<String, Option<Pixels>>,
     /// A video or a game has the whole screen, so the bar and the dock are away.
     away: bool,
+    /// Our desktop sheet, when we are in charge of the screen.
+    desk: Option<Desk>,
+    /// The launcher, while it is open.
+    launch: Option<Launch>,
+    /// The search field, while it is open.
+    find: Option<Find>,
 }
 
 fn clock() -> String {
@@ -111,7 +174,7 @@ impl App {
         if !file.exists() {
             let _ = std::fs::write(&file, cfg.to_text());
         }
-        let (w, _, k) = win::screen();
+        let (w, h, k) = win::screen();
         let bar = Glass::new(
             &gfx,
             (0, 0, w, (BAR_H * k).round() as i32),
@@ -120,6 +183,20 @@ impl App {
             cfg.live_glass,
         )?;
         let dock = Glass::new(&gfx, (0, 0, 1, 1), k, false, cfg.live_glass)?;
+        // In charge of the screen: a sheet of our own below everything, with the desktop files
+        // on it. In a trial the real desktop stays as it is.
+        let desk = if trial {
+            None
+        } else {
+            let sheet = Sheet::new(&gfx, (0, 0, w, h), k)?;
+            win::bottom(sheet.hwnd);
+            desktop::under_real_desktop(sheet.hwnd);
+            Some(Desk {
+                sheet,
+                files: desktop::files(),
+                sel: None,
+            })
+        };
         let mut app = App {
             gfx,
             cfg,
@@ -135,6 +212,9 @@ impl App {
             pointer: None,
             icons: HashMap::new(),
             away: false,
+            desk,
+            launch: None,
+            find: None,
         };
         app.bar.shape(
             &app.gfx,
@@ -145,6 +225,16 @@ impl App {
         app.take_screen();
         win::show(app.bar.hwnd, true);
         win::show(app.dock.hwnd, true);
+        if app.desk.is_some() {
+            let (top, bottom) = desktop::wallpaper(&app.cfg.wallpaper);
+            app.desk
+                .as_ref()
+                .unwrap()
+                .sheet
+                .wallpaper(&app.gfx, top, bottom)?;
+            app.paint_desk()?;
+            win::show(app.desk.as_ref().unwrap().sheet.hwnd, true);
+        }
         Ok(app)
     }
 
@@ -172,12 +262,23 @@ impl App {
     fn ours(&self, h: isize) -> bool {
         h == self.bar.hwnd
             || h == self.dock.hwnd
+            || self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h)
+            || self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h)
+            || self.find.as_ref().is_some_and(|f| f.glass.hwnd == h)
             || self.menu.as_ref().is_some_and(|m| m.glass.hwnd == h)
     }
 
     /// Look at the other programs again, and repaint what changed.
     fn look(&mut self) -> Result<()> {
         let mut items = dock::items(&self.cfg.dock.pins, &apps::windows());
+        items.insert(
+            0,
+            Item {
+                exe: LAUNCHER.into(),
+                pinned: true,
+                windows: vec![],
+            },
+        );
         items.push(Item {
             exe: BIN.into(),
             pinned: true,
@@ -305,23 +406,43 @@ impl App {
             for (i, s) in self.items.iter().zip(&slots) {
                 let r = self.icon_rect(s);
                 let key = i.exe.to_lowercase();
-                match &self.icons[&key] {
-                    Some(px) => p.image(&key, px, r, 1.0),
-                    // A program without an icon gets its first letter.
-                    None => {
-                        p.fill(r.inset(3.0), 11.0, Color::WHITE.alpha(0.25));
-                        p.text(
-                            &apps::name(&i.exe)
-                                .chars()
-                                .take(1)
-                                .collect::<String>()
-                                .to_uppercase(),
-                            r,
-                            s.size * 0.45,
-                            600,
-                            TEXT,
-                            Align::Center,
-                        );
+                if i.exe == LAUNCHER {
+                    // Nine little squares: the launcher's own mark.
+                    let side = s.size * 0.74;
+                    let (x0, y0) = (r.x + (r.w - side) / 2.0, r.y + (r.h - side) / 2.0);
+                    for gy in 0..3 {
+                        for gx in 0..3 {
+                            p.fill(
+                                rect(
+                                    x0 + gx as f32 * side / 3.0,
+                                    y0 + gy as f32 * side / 3.0,
+                                    side / 3.0 - 2.5,
+                                    side / 3.0 - 2.5,
+                                ),
+                                2.0,
+                                TEXT.alpha(0.92),
+                            );
+                        }
+                    }
+                } else {
+                    match &self.icons[&key] {
+                        Some(px) => p.image(&key, px, r, 1.0),
+                        // A program without an icon gets its first letter.
+                        None => {
+                            p.fill(r.inset(3.0), 11.0, Color::WHITE.alpha(0.25));
+                            p.text(
+                                &apps::name(&i.exe)
+                                    .chars()
+                                    .take(1)
+                                    .collect::<String>()
+                                    .to_uppercase(),
+                                r,
+                                s.size * 0.45,
+                                600,
+                                TEXT,
+                                Align::Center,
+                            );
+                        }
                     }
                 }
                 if i.exe == BIN {
@@ -476,7 +597,7 @@ impl App {
             },
             Act::Open(item.exe.clone()),
         )];
-        if item.exe != BIN {
+        if item.exe != BIN && item.exe != LAUNCHER {
             rows.push(
                 if self.cfg.dock.pins.iter().any(|p| dock::same(p, &item.exe)) {
                     line("Remove from Dock", Act::Unpin(item.exe.clone()))
@@ -497,6 +618,354 @@ impl App {
         )
     }
 
+    // ---- The desktop sheet ----
+
+    /// Where each desktop icon stands, in units of the interface.
+    fn desk_cells(&self) -> Vec<(f32, f32)> {
+        let Some(d) = &self.desk else {
+            return vec![];
+        };
+        let (w, h) = d.sheet.size();
+        glass_core::desktop::cells(
+            d.files.len(),
+            DESK_SIDE,
+            DESK_TOP,
+            (w - 2.0 * DESK_SIDE).max(0.0),
+            (h - DESK_TOP - DESK_BOTTOM).max(0.0),
+            CELL_W,
+            CELL_H,
+        )
+    }
+    fn paint_desk(&mut self) -> Result<()> {
+        let Some(d) = &self.desk else {
+            return Ok(());
+        };
+        let files = d.files.clone();
+        let cells = self.desk_cells();
+        let sel = d.sel.clone();
+        for f in &files {
+            self.icons
+                .entry(f.path.to_lowercase())
+                .or_insert_with(|| apps::icon(&f.path, 128));
+        }
+        d.sheet.paint(&self.gfx, |p| {
+            // The selected file stands out behind its icon and name.
+            if let Some(i) = sel
+                .as_ref()
+                .and_then(|sp| files.iter().position(|f| &f.path == sp))
+            {
+                if let Some((cx, cy)) = cells.get(i) {
+                    p.fill(
+                        rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0),
+                        7.0,
+                        Color::WHITE.alpha(0.24),
+                    );
+                }
+            }
+            for (f, (cx, cy)) in files.iter().zip(&cells) {
+                let r = rect(
+                    cx + (CELL_W - DESK_ICON) / 2.0,
+                    cy + 4.0,
+                    DESK_ICON,
+                    DESK_ICON,
+                );
+                let key = f.path.to_lowercase();
+                match &self.icons[&key] {
+                    Some(px) => p.image(&key, px, r, 1.0),
+                    None => {
+                        p.fill(r.inset(4.0), 8.0, Color::WHITE.alpha(0.22));
+                        p.text(
+                            &f.name.chars().take(1).collect::<String>().to_uppercase(),
+                            r,
+                            DESK_ICON * 0.42,
+                            600,
+                            TEXT,
+                            Align::Center,
+                        );
+                    }
+                }
+                let t = fit(&self.gfx, &f.name, CELL_W + 12.0, 11.5, 400);
+                p.text(
+                    &t,
+                    rect(cx - 6.0, cy + DESK_ICON + 8.0, CELL_W + 12.0, 16.0),
+                    11.5,
+                    400,
+                    TEXT,
+                    Align::Center,
+                );
+            }
+        })
+    }
+
+    // ---- The launcher ----
+
+    /// Open the launcher over everything: every app of the Start menu in a grid, with a field
+    /// at the top that keeps the grid as letters are typed.
+    fn open_launcher(&mut self) -> Result<()> {
+        let (sw, sh, k) = win::screen();
+        let glass = Glass::new(&self.gfx, (0, 0, sw, sh), k, true, self.cfg.live_glass)?;
+        glass.shape(&self.gfx, rect(0.0, 0.0, sw as f32 / k, sh as f32 / k), 0.0)?;
+        let (mut paths, mut names) = (vec![], vec![]);
+        let mut seen = std::collections::HashSet::new();
+        for p in apps::start_menu() {
+            let n = apps::shown(&p);
+            if seen.insert(n.to_lowercase()) {
+                paths.push(p);
+                names.push(n);
+            }
+        }
+        let shown = glass_core::launcher::filter(&names, "");
+        self.launch = Some(Launch {
+            glass,
+            paths,
+            names,
+            query: String::new(),
+            shown,
+        });
+        self.paint_launcher()?;
+        win::focus(self.launch.as_ref().map_or(0, |l| l.glass.hwnd));
+        Ok(())
+    }
+    fn launcher_cells(&self) -> Vec<glass_core::launcher::Cell> {
+        let Some(l) = &self.launch else {
+            return vec![];
+        };
+        let (w, h) = l.glass.size();
+        glass_core::launcher::grid(
+            l.shown.len(),
+            w,
+            h,
+            LAUNCH_TOP,
+            LAUNCH_ICON,
+            LAUNCH_GAP,
+            LAUNCH_LABEL,
+        )
+    }
+    fn paint_launcher(&mut self) -> Result<()> {
+        let Some(l) = &self.launch else {
+            return Ok(());
+        };
+        let (w, _) = l.glass.size();
+        let cells = self.launcher_cells();
+        let names: Vec<String> = l.shown.iter().map(|i| l.names[*i].clone()).collect();
+        let paths: Vec<String> = l.shown.iter().map(|i| l.paths[*i].clone()).collect();
+        for p in &paths {
+            self.icons
+                .entry(p.to_lowercase())
+                .or_insert_with(|| apps::icon(p, 128));
+        }
+        let query = l.query.clone();
+        l.glass.paint(&self.gfx, |p| {
+            // The field at the top: a hint until letters are typed.
+            let fw = 360.0;
+            p.fill(
+                rect(w / 2.0 - fw / 2.0, 26.0, fw, 40.0),
+                20.0,
+                Color::WHITE.alpha(0.16),
+            );
+            p.text(
+                if query.is_empty() {
+                    "Search apps"
+                } else {
+                    query.as_str()
+                },
+                rect(w / 2.0 - fw / 2.0 + 18.0, 26.0, fw - 36.0, 40.0),
+                14.0,
+                400,
+                if query.is_empty() {
+                    TEXT.alpha(0.6)
+                } else {
+                    TEXT
+                },
+                Align::Left,
+            );
+            for ((name, path), cell) in names.iter().zip(&paths).zip(&cells) {
+                let r = rect(cell.x, cell.y, LAUNCH_ICON, LAUNCH_ICON);
+                let key = path.to_lowercase();
+                match &self.icons[&key] {
+                    Some(px) => p.image(&key, px, r, 1.0),
+                    None => {
+                        p.fill(r.inset(4.0), 10.0, Color::WHITE.alpha(0.22));
+                        p.text(
+                            &name.chars().take(1).collect::<String>().to_uppercase(),
+                            r,
+                            LAUNCH_ICON * 0.42,
+                            600,
+                            TEXT,
+                            Align::Center,
+                        );
+                    }
+                }
+                let t = fit(&self.gfx, name, LAUNCH_ICON + 30.0, 12.0, 500);
+                p.text(
+                    &t,
+                    rect(
+                        cell.x - 15.0,
+                        cell.y + LAUNCH_ICON + 3.0,
+                        LAUNCH_ICON + 30.0,
+                        LAUNCH_LABEL,
+                    ),
+                    12.0,
+                    500,
+                    TEXT,
+                    Align::Center,
+                );
+            }
+        })
+    }
+    /// The app a click in the launcher lands on, if any.
+    fn launcher_hit(&self, ux: f32, uy: f32) -> Option<String> {
+        let hit = self.launcher_cells().iter().position(|c| {
+            rect(
+                c.x - 8.0,
+                c.y - 4.0,
+                LAUNCH_ICON + 16.0,
+                LAUNCH_ICON + LAUNCH_LABEL + 10.0,
+            )
+            .contains(ux, uy)
+        })?;
+        self.launch
+            .as_ref()
+            .and_then(|l| l.shown.get(hit).and_then(|&si| l.paths.get(si)))
+            .cloned()
+    }
+    /// Keep only the apps whose names match what has been typed.
+    fn filter_launcher(&mut self) {
+        if let Some(l) = self.launch.as_mut() {
+            l.shown = glass_core::launcher::filter(&l.names, &l.query);
+        }
+    }
+
+    // ---- The search field ----
+
+    /// Open the search field over everything, in the upper middle of the screen.
+    fn open_find(&mut self) -> Result<()> {
+        if self.find.is_some() {
+            return Ok(());
+        }
+        let k = self.bar.scale;
+        let glass = Glass::new(&self.gfx, (0, 0, 1, 1), k, true, self.cfg.live_glass)?;
+        self.find = Some(Find {
+            glass,
+            query: String::new(),
+            hits: vec![],
+            sel: 0,
+        });
+        self.place_find()?;
+        win::focus(self.find.as_ref().map_or(0, |f| f.glass.hwnd));
+        Ok(())
+    }
+    /// Size the search window for its lines, put it in place, and paint it.
+    fn place_find(&mut self) -> Result<()> {
+        // Room around the glass for its shadow.
+        const EDGE: f32 = 18.0;
+        let Some(f) = self.find.as_mut() else {
+            return Ok(());
+        };
+        let k = f.glass.scale;
+        let w = FIND_W + 2.0 * EDGE;
+        let h = FIELD_H + 2.0 * FIND_PAD + f.hits.len() as f32 * LINE_H + 2.0 * EDGE;
+        let (sw, sh, _) = win::screen();
+        let (pw, ph) = ((w * k) as i32, (h * k) as i32);
+        f.glass.place(((sw - pw) / 2, sh / 5, pw, ph))?;
+        let (gw, gh) = f.glass.size();
+        f.glass.shape(
+            &self.gfx,
+            rect(EDGE, EDGE, gw - 2.0 * EDGE, gh - 2.0 * EDGE),
+            16.0,
+        )?;
+        self.paint_find()
+    }
+    fn paint_find(&self) -> Result<()> {
+        let Some(f) = &self.find else {
+            return Ok(());
+        };
+        let (w, _) = f.glass.size();
+        f.glass.paint(&self.gfx, |p| {
+            // The field itself.
+            p.fill(
+                rect(FIND_PAD, FIND_PAD, w - 2.0 * FIND_PAD, FIELD_H),
+                14.0,
+                Color::WHITE.alpha(0.16),
+            );
+            let (size, placeholder) = (17.0, f.query.is_empty());
+            let shown = if placeholder {
+                "Search"
+            } else {
+                f.query.as_str()
+            };
+            p.text(
+                shown,
+                rect(
+                    FIND_PAD + 18.0,
+                    FIND_PAD,
+                    w - 2.0 * FIND_PAD - 36.0,
+                    FIELD_H,
+                ),
+                size,
+                400,
+                if placeholder { TEXT.alpha(0.55) } else { TEXT },
+                Align::Left,
+            );
+            // One line per thing found; the chosen one stands out.
+            for (i, hit) in f.hits.iter().enumerate() {
+                let y = FIND_PAD + FIELD_H + FIND_PAD / 2.0 + i as f32 * LINE_H;
+                let r = rect(FIND_PAD + 6.0, y, w - 2.0 * FIND_PAD - 12.0, LINE_H - 5.0);
+                if i == f.sel {
+                    p.fill(r, 8.0, Color::WHITE.alpha(0.22));
+                }
+                let t = fit(&self.gfx, &hit.title, r.w * 0.6, 13.5, 500);
+                p.text(
+                    &t,
+                    rect(r.x + 14.0, r.y, r.w * 0.62, r.h),
+                    13.5,
+                    500,
+                    TEXT,
+                    Align::Left,
+                );
+                let n = fit(&self.gfx, &hit.note, r.w * 0.34, 11.0, 400);
+                p.text(
+                    &n,
+                    rect(r.x + r.w * 0.64, r.y + 2.0, r.w * 0.36 - 10.0, r.h),
+                    11.0,
+                    400,
+                    TEXT.alpha(0.6),
+                    Align::Right,
+                );
+            }
+        })
+    }
+    /// Search again for what is in the field.
+    fn refresh_find(&mut self) -> Result<()> {
+        if let Some(f) = self.find.as_mut() {
+            f.hits = search::collect(&f.query);
+            f.sel = f.sel.min(f.hits.len().saturating_sub(1));
+        }
+        self.place_find()
+    }
+    /// Do what the chosen line says.
+    fn activate_find(&mut self) -> Result<bool> {
+        let hit = self
+            .find
+            .as_ref()
+            .and_then(|f| f.hits.get(f.sel))
+            .map(|h| h.act.clone());
+        self.find = None;
+        match hit {
+            Some(Found::Open(path)) => {
+                self.act(Act::Path(path))?;
+            }
+            Some(Found::Copy(text)) => {
+                self.act(Act::Copy(text))?;
+            }
+            Some(Found::Web(phrase)) => {
+                self.act(Act::Web(phrase))?;
+            }
+            None => {}
+        }
+        Ok(true)
+    }
+
     fn save(&self) {
         let _ = std::fs::write(dir().join("config.toml"), self.cfg.to_text());
     }
@@ -510,6 +979,7 @@ impl App {
                 .spawn();
         };
         match a {
+            Act::Open(exe) if exe == LAUNCHER => self.open_launcher()?,
             Act::Open(exe) => match self
                 .items
                 .iter()
@@ -521,6 +991,9 @@ impl App {
                 Some(w) if !w.is_empty() => apps::activate(w[w.len() - 1]),
                 _ => apps::launch(&exe),
             },
+            Act::Path(path) => apps::launch(&path),
+            Act::Copy(text) => copy(&text),
+            Act::Web(phrase) => apps::launch(&web(&phrase)),
             Act::Pin(exe) => {
                 self.cfg.dock.pins.push(exe);
                 self.save();
@@ -610,7 +1083,159 @@ impl App {
             {
                 self.menu = None
             }
-            Ev::Timer | Ev::Shell => {
+            // The desktop: one click chooses, two open, the right one asks.
+            Ev::Down(h, right, x, y) if self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h) => {
+                let (ux, uy) = (x as f32 / k, y as f32 / k);
+                let hit = self.desk_cells().iter().position(|(cx, cy)| {
+                    rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0).contains(ux, uy)
+                });
+                match (hit, right) {
+                    (Some(i), true) => {
+                        let path = self
+                            .desk
+                            .as_ref()
+                            .and_then(|d| d.files.get(i))
+                            .map(|f| f.path.clone());
+                        if let Some(path) = path {
+                            self.open_menu(
+                                vec![Some(("Open".into(), Act::Path(path)))],
+                                x,
+                                y,
+                                false,
+                            )?;
+                        }
+                    }
+                    (Some(i), false) => {
+                        if let Some(d) = self.desk.as_mut() {
+                            d.sel = d.files.get(i).map(|f| f.path.clone());
+                        }
+                    }
+                    (None, _) => {
+                        if let Some(d) = self.desk.as_mut() {
+                            d.sel = None;
+                        }
+                    }
+                }
+                self.paint_desk()?;
+            }
+            Ev::Dbl(h, x, y) if self.desk.as_ref().is_some_and(|d| d.sheet.hwnd == h) => {
+                let (ux, uy) = (x as f32 / k, y as f32 / k);
+                let hit = self.desk_cells().iter().position(|(cx, cy)| {
+                    rect(cx - 3.0, cy - 3.0, CELL_W - 2.0, CELL_H - 8.0).contains(ux, uy)
+                });
+                if let (Some(i), Some(d)) = (hit, self.desk.as_ref()) {
+                    if let Some(f) = d.files.get(i) {
+                        apps::launch(&f.path);
+                    }
+                }
+            }
+            // The launcher: a click opens an app or ends it; typing keeps the grid.
+            Ev::Down(h, _, x, y) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
+                let (ux, uy) = (x as f32 / k, y as f32 / k);
+                // The field at the top is not a click away.
+                if uy >= LAUNCH_TOP - 12.0 {
+                    let path = self.launcher_hit(ux, uy);
+                    self.launch = None;
+                    if let Some(p) = path {
+                        apps::launch(&p);
+                    }
+                }
+            }
+            Ev::Char(h, c) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
+                if let Some(ch) = char::from_u32(c as u32).filter(|c| !c.is_control()) {
+                    if let Some(l) = self.launch.as_mut() {
+                        l.query.push(ch);
+                    }
+                    self.filter_launcher();
+                    self.paint_launcher()?;
+                }
+            }
+            Ev::Key(h, 0x1B) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
+                self.launch = None
+            }
+            Ev::Key(h, 0x08) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
+                if let Some(l) = self.launch.as_mut() {
+                    l.query.pop();
+                }
+                self.filter_launcher();
+                self.paint_launcher()?;
+            }
+            Ev::Key(h, 0x0D) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
+                let path = self
+                    .launch
+                    .as_ref()
+                    .and_then(|l| l.shown.first().and_then(|&si| l.paths.get(si)))
+                    .cloned();
+                self.launch = None;
+                if let Some(p) = path {
+                    apps::launch(&p);
+                }
+            }
+            Ev::Inactive(h) if self.launch.as_ref().is_some_and(|l| l.glass.hwnd == h) => {
+                self.launch = None
+            }
+            // The search field: typing searches, the arrows choose, Return does it.
+            Ev::Char(h, c) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => {
+                if let Some(ch) = char::from_u32(c as u32).filter(|c| !c.is_control()) {
+                    if let Some(f) = self.find.as_mut() {
+                        f.query.push(ch);
+                    }
+                    self.refresh_find()?;
+                }
+            }
+            Ev::Key(h, 0x1B) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => {
+                self.find = None
+            }
+            Ev::Key(h, 0x08) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => {
+                if let Some(f) = self.find.as_mut() {
+                    f.query.pop();
+                }
+                self.refresh_find()?;
+            }
+            Ev::Key(h, vk) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => match vk {
+                // Return does what the chosen line says.
+                0x0D => return self.activate_find(),
+                0x26 => {
+                    if let Some(f) = self.find.as_mut() {
+                        f.sel = f.sel.saturating_sub(1);
+                    }
+                    self.paint_find()?;
+                }
+                0x28 => {
+                    if let Some(f) = self.find.as_mut() {
+                        f.sel = (f.sel + 1).min(f.hits.len().saturating_sub(1));
+                    }
+                    self.paint_find()?;
+                }
+                _ => {}
+            },
+            Ev::Inactive(h) if self.find.as_ref().is_some_and(|f| f.glass.hwnd == h) => {
+                self.find = None
+            }
+            // The Windows key was tapped, or the launcher was asked for.
+            Ev::WinKey => self.open_find()?,
+            Ev::Launcher => self.open_launcher()?,
+            Ev::Timer => {
+                if !self.trial {
+                    taskbar::keep_hidden(&note());
+                }
+                // The desktop files can change while we are not looking.
+                let mut changed = false;
+                if let Some(d) = &mut self.desk {
+                    let now = desktop::files();
+                    if now != d.files {
+                        let sel = d.sel.take().filter(|sp| now.iter().any(|f| &f.path == sp));
+                        d.files = now;
+                        d.sel = sel;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.paint_desk()?;
+                }
+                self.look()?;
+            }
+            Ev::Shell => {
                 if !self.trial {
                     taskbar::keep_hidden(&note());
                 }
@@ -618,7 +1243,7 @@ impl App {
             }
             Ev::Explorer => self.take_screen(),
             Ev::Display => {
-                let (w, _, k) = win::screen();
+                let (w, h, k) = win::screen();
                 self.bar.place((0, 0, w, (BAR_H * k).round() as i32))?;
                 self.bar.shape(
                     &self.gfx,
@@ -627,6 +1252,17 @@ impl App {
                 )?;
                 self.paint_bar()?;
                 self.place_dock()?;
+                if let Some(d) = self.desk.as_mut() {
+                    d.sheet.place(&self.gfx, (0, 0, w, h))?;
+                }
+                if self.desk.is_some() {
+                    self.paint_desk()?;
+                }
+                // A full-screen window of the old size would not fit the new screen.
+                self.launch = None;
+                if self.find.is_some() {
+                    self.place_find()?;
+                }
                 self.take_screen();
             }
             Ev::Quit | Ev::Ending => return Ok(false),
@@ -646,10 +1282,67 @@ impl Drop for App {
     }
 }
 
+/// A line of text cut short, with an ellipsis, so that it fits `width`.
+fn fit(gfx: &Gfx, text: &str, width: f32, size: f32, weight: u16) -> String {
+    let wide = gfx.measure(text, size, weight);
+    if wide <= width || wide <= 0.0 {
+        return text.into();
+    }
+    let keep = (text.chars().count() as f32 * width / wide)
+        .floor()
+        .max(1.0) as usize;
+    let mut s: String = text.chars().take(keep).collect();
+    s.push('…');
+    s
+}
+
+/// Put text on the clipboard, replacing whatever was there.
+fn copy(text: &str) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::*;
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    unsafe {
+        if OpenClipboard(None).is_err() || EmptyClipboard().is_err() {
+            return;
+        }
+        let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+        if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
+            let ptr = GlobalLock(mem);
+            if !ptr.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr as *mut u16, wide.len());
+                let _ = GlobalUnlock(mem);
+            }
+            let _ = SetClipboardData(13, Some(HANDLE(mem.0)));
+        }
+        let _ = CloseClipboard();
+    }
+}
+
+/// The address of a web search for `phrase`, every byte that is not safe put as `%xx`.
+fn web(phrase: &str) -> String {
+    let mut q = String::new();
+    for b in phrase.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                q.push(b as char)
+            }
+            b' ' => q.push('+'),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    format!("https://www.google.com/search?q={q}")
+}
+
 /// Run until the user leaves.
 pub fn run(trial: bool) -> Result<()> {
     win::register()?;
-    let _host = win::host(true)?;
+    let host = win::host(true)?;
+    // A thread of its own watches the Windows key, but only when we are in charge of the screen.
+    if !trial {
+        win::hook(host)?;
+    } else {
+        let _ = host;
+    }
     let mut app = App::new(trial)?;
     let mut msg = MSG::default();
     unsafe {

@@ -31,6 +31,29 @@ if (-not (Get-Process glass -ErrorAction SilentlyContinue)) { throw 'Glass Deskt
 if (-not (Test-Path $note)) { throw 'The taskbar was not hidden' }
 Photo 'desktop'
 
+# The search field, opened by its own option; Escape puts it away again.
+Start-Process $exe '--search'
+Start-Sleep 2
+Photo 'search'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+
+# The Windows key tapped by itself opens search instead of the Start menu.
+$inj = Add-Type -PassThru -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);' -Name KeyInj -Namespace Win32
+[Win32.KeyInj]::keybd_event(0x5B, 0x5B, 0, [UIntPtr]::Zero)
+[Win32.KeyInj]::keybd_event(0x5B, 0x5B, 2, [UIntPtr]::Zero)
+Start-Sleep 2
+Photo 'winkey'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+
+# The launcher, opened by its own option; Escape puts it away again.
+Start-Process $exe '--launcher'
+Start-Sleep 2
+Photo 'launcher'
+[System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+Start-Sleep 1
+
 Start-Process $exe '--quit' -Wait
 Start-Sleep 4
 Photo 'after'

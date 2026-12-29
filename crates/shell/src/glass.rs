@@ -159,6 +159,83 @@ impl Drop for Glass {
     }
 }
 
+/// The desktop sheet: a plain full-screen window below everything else, with a painted wallpaper
+/// and the content on top of it. Unlike the glass it has no rim, shade or shadow: it *is* the
+/// background, so it never blurs and never takes the keyboard.
+pub struct Sheet {
+    pub hwnd: isize,
+    /// Pixels per unit of the interface.
+    pub scale: f32,
+    /// The window on the screen, in pixels.
+    pub at: (i32, i32, i32, i32),
+    wall: SpriteVisual,
+    content: Surface,
+    _target: DesktopWindowTarget,
+}
+
+impl Sheet {
+    pub fn new(gfx: &Gfx, at: (i32, i32, i32, i32), scale: f32) -> Result<Sheet> {
+        let hwnd = win::sheet(at.0, at.1, at.2, at.3)?;
+        let c = &gfx.compositor;
+        let target = unsafe {
+            c.cast::<ICompositorDesktopInterop>()?
+                .CreateDesktopWindowTarget(win::hwnd(hwnd), false)?
+        };
+        let root = c.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(FULL)?;
+        target.SetRoot(&root)?;
+        let content = Surface::new(gfx, at.2, at.3)?;
+        let wall = c.CreateSpriteVisual()?;
+        wall.SetRelativeSizeAdjustment(FULL)?;
+        let kids = root.Children()?;
+        kids.InsertAtTop(&wall)?;
+        let sprite = c.CreateSpriteVisual()?;
+        sprite.SetRelativeSizeAdjustment(FULL)?;
+        sprite.SetBrush(&content.brush)?;
+        kids.InsertAtTop(&sprite)?;
+        Ok(Sheet {
+            hwnd,
+            scale,
+            at,
+            wall,
+            content,
+            _target: target,
+        })
+    }
+
+    /// The wallpaper: a brush that runs from one colour at the top to another at the bottom.
+    pub fn wallpaper(&self, gfx: &Gfx, top: Color, bottom: Color) -> Result<()> {
+        let b = gradient(&gfx.compositor, top, bottom)?;
+        self.wall.SetBrush(&b)
+    }
+
+    /// Move or resize the window, in pixels. It stays below everything.
+    pub fn place(&mut self, _gfx: &Gfx, at: (i32, i32, i32, i32)) -> Result<()> {
+        if self.at != at {
+            self.at = at;
+            win::place_sheet(self.hwnd, at.0, at.1, at.2, at.3);
+            win::bottom(self.hwnd);
+            self.content.resize(at.2, at.3)?;
+        }
+        Ok(())
+    }
+
+    /// Paint what is on the sheet. The painter works in units of the interface.
+    pub fn paint(&self, gfx: &Gfx, f: impl FnOnce(&mut Painter)) -> Result<()> {
+        self.content.paint(gfx, self.scale, f)
+    }
+    /// The window's size in units of the interface.
+    pub fn size(&self) -> (f32, f32) {
+        (self.at.2 as f32 / self.scale, self.at.3 as f32 / self.scale)
+    }
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        win::destroy(self.hwnd);
+    }
+}
+
 /// A brush that runs from one colour at the top to another at the bottom.
 fn gradient(c: &Compositor, top: Color, bottom: Color) -> Result<CompositionBrush> {
     let b = c.CreateLinearGradientBrush()?;

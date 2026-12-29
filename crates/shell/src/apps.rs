@@ -157,6 +157,50 @@ fn described(exe: &str) -> Option<String> {
 /// The Recycle Bin, as the shell names it. It sits at the end of the dock.
 pub const BIN: &str = "shell:RecycleBinFolder";
 
+/// Every app the Start menu knows: the full paths of its shortcuts, in a steady order.
+pub fn start_menu() -> Vec<String> {
+    let mut roots = vec![];
+    for env in ["APPDATA", "PROGRAMDATA"] {
+        if let Ok(d) = std::env::var(env) {
+            roots.push(Path::new(&d).join(r"Microsoft\Windows\Start Menu\Programs"));
+        }
+    }
+    let mut out = vec![];
+    for root in &roots {
+        walk(root, &mut out);
+    }
+    out.sort();
+    out
+}
+fn walk(dir: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut deeper = vec![];
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            deeper.push(p);
+        } else if p
+            .extension()
+            .is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case("lnk"))
+        {
+            out.push(p.to_string_lossy().into_owned());
+        }
+    }
+    for d in deeper {
+        walk(&d, out);
+    }
+}
+
+/// The name a shortcut is shown by: its file name without the `.lnk` ending.
+pub fn shown(path: &str) -> String {
+    let p = Path::new(path);
+    p.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.into())
+}
+
 /// The icon of a file or a shell place, `size` pixels square.
 pub fn icon(path: &str, size: i32) -> Option<Pixels> {
     unsafe {
