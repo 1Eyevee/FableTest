@@ -10,7 +10,8 @@ use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
 use windows::Win32::Media::Audio::{
-    eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA,
+    eMultimedia, eRender, waveOutGetNumDevs, IMMDeviceEnumerator, MMDeviceEnumerator,
+    AUDIO_VOLUME_NOTIFICATION_DATA,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -531,8 +532,9 @@ static VOL_MSG: AtomicU32 = AtomicU32::new(0);
 /// A thread of its own that watches the volume of the default playback endpoint: when it
 /// changes, the host hears about it and the pop-up is shown. The thread stays for the life
 /// of the program, as the COM apartment and the registration live with it. This is a
-/// courtesy, not a necessity: a machine without sound, or one where the thread cannot
-/// start, runs on without it, so the Err may be ignored.
+/// courtesy, not a necessity: a machine with no sound hardware is skipped by a device
+/// count before the audio stack is touched at all, and any other failure ends the watch
+/// quietly, so the app runs on without it and the Err may be ignored.
 pub fn volume(host: isize) -> Result<()> {
     VOL_HOST.store(host, Ordering::SeqCst);
     VOL_MSG.store(volume_message(), Ordering::SeqCst);
@@ -567,14 +569,24 @@ impl IAudioEndpointVolumeCallback_Impl for VolumeNotify_Impl {
 }
 
 fn volume_watch() {
+    // A machine with no sound hardware has nothing to watch, and its Core
+    // Audio stack may be missing altogether: asking that stack for the
+    // default endpoint can take the whole process down with an access
+    // violation, before any crash file could be written. The old, simple
+    // device count is asked first; it never touches the audio stack. Zero
+    // devices ends the watch quietly and the app runs on without it.
+    if unsafe { waveOutGetNumDevs() } == 0 {
+        return;
+    }
     // The callback is delivered on this thread's COM apartment.
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
         // No COM on this thread: nothing to watch, and nothing made to undo.
         return;
     }
-    // A machine may have no audio stack, no default endpoint, or no volume
-    // interface. Any of those ends the watch quietly and the app runs on
-    // without it. The apartment was made here, so it is undone on the way out.
+    // A machine may have no default endpoint, or no volume interface, even
+    // with sound hardware. Any of those ends the watch quietly and the app
+    // runs on without it. The apartment was made here, so it is undone on
+    // the way out.
     if volume_setup().is_err() {
         unsafe {
             CoUninitialize();

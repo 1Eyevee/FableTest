@@ -145,7 +145,9 @@ fn described(exe: &str) -> Option<String> {
         VerQueryValueW(data.as_ptr() as _, PCWSTR(key.as_ptr()), &mut p, &mut len)
             .ok()
             .ok()?;
-        let text = std::slice::from_raw_parts(p as *const u16, len as usize);
+        // `len` counts bytes, and the string is UTF-16: two bytes a character.
+        // Reading `len` characters instead would reach twice as far as the string.
+        let text = std::slice::from_raw_parts(p as *const u16, (len / 2) as usize);
         Some(
             String::from_utf16_lossy(text)
                 .trim_end_matches('\0')
