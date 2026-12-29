@@ -51,16 +51,19 @@ foreach ($k in $uninstallKeys) {
 if (-not $uninstall) { throw 'no uninstall entry found' }
 $uninsExe = $uninstall.Trim('"').Trim()
 
-# The silent uninstall with the same flags. The dump runs even when this step hangs
+# The silent uninstall with the same flags, plus bare /LOG: Inno writes its own log
+# to the temp dir, and a silent uninstall can exit 0 while the file deletions fail -
+# those failures only show up in that log. The dump runs even when this step hangs
 # or dies: the probe exists to leave evidence behind, never to stop at the first sign.
 $code = $null
+$uninsStart = Get-Date
 try {
     # Clearing any stale trace first keeps the dump honest, as in smoke.ps1.
     Remove-Item $trace -ErrorAction SilentlyContinue
     # glass.iss keeps the config and skips the question only when GLASS_UNATTENDED is
     # set, so the probe sets it here - the uninstaller inherits it from this process.
     $env:GLASS_UNATTENDED = '1'
-    $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru
+    $p = Start-Process $uninsExe -ArgumentList '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/LOG' -PassThru
     $code = Wait-Exit $p 180000 'the silent uninstall'
 } finally {
     $lines = @()
@@ -80,6 +83,24 @@ try {
     foreach ($k in $uninstallKeys) {
         $v = (Get-ItemProperty $k -ErrorAction SilentlyContinue).UninstallString
         $lines += "$k => " + $(if ($v) { $v } else { 'absent' })
+    }
+    # The Inno log this uninstall wrote via bare /LOG: the newest Setup Log*.txt in
+    # temp touched in the last 5 minutes. Its full text goes into the dump; the
+    # delete-failure lines and the tail get echoed here as well.
+    $setupLog = Get-ChildItem $env:TEMP -Filter 'Setup Log*.txt' -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt $uninsStart.AddMinutes(-5) } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($setupLog) {
+        $logText = @(Get-Content $setupLog.FullName)
+        $lines += "setup log ($($setupLog.FullName)):"
+        $lines += $logText
+        Write-Host '--- setup log lines matching Failed, delete, Remove, directory:'
+        @($logText | Where-Object { $_ -match 'Failed|delete|Remove|directory' }) | ForEach-Object { Write-Host $_ }
+        Write-Host '--- setup log last 30 lines:'
+        @($logText | Select-Object -Last 30) | ForEach-Object { Write-Host $_ }
+    } else {
+        $lines += 'NO SETUP LOG FILE'
+        Write-Host 'NO SETUP LOG FILE - the uninstaller may reject bare /LOG'
     }
     $lines | ForEach-Object { Write-Host $_ }
     $lines | Set-Content $dump
