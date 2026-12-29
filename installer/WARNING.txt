@@ -1,0 +1,7 @@
+Warning: install Glass Window as the user who will run it.
+
+If Windows asks for DIFFERENT administrator credentials at the elevation prompt,
+the program files and the "start with Windows" entry go into that other user's
+profile — not yours. When in doubt, choose the option that does NOT elevate
+(you lose the automatic sign-in option, which needs administrator rights, and
+can set it up later).
