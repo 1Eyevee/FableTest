@@ -318,7 +318,11 @@ the interactive paths (the auto sign-in console, the yes/no remove-everything di
 owner-checked only. Which `DefaultUserName` a Microsoft account accepts — the full email or
 the short name — is unconfirmed; the owner must say. The settings window's rows are fixed
 (dock management stays on the dock), and a quick "Apply and restart" inside 60 seconds of a
-start counts as a crash to the guard.
+start counts as a crash to the guard. Two pre-existing gate-marker wrinkles, noted during the
+strike-counter review: re-enabling sign-in after it was switched off does not rewrite the gate
+marker until the next desktop start (the marker is written only at startup and when the gate
+raises), and a trial (`--try`) desktop runs the same gate watch, so a stale marker left by a
+full run would raise the gate there too.
 
 ## Build and run
 
